@@ -70,7 +70,8 @@ Two settings in it matter most. Without them the model test fails even on the ri
   first and scores top1 = 0.
 - `hf-overrides` (YaRN rope scaling). It changes every logit, so keep it even with a short context.
 
-Lower `max-model-len`, `gpu-memory-utilization` and `max-num-seqs` to fit your GPU; those don't
+`max-model-len: -1` lets vLLM pick the longest context your GPU fits, so the same file works on
+an RTX 5090 or a B200. `gpu-memory-utilization` and `max-num-seqs` can be tuned too; none of these
 affect the test. You should not need `--limit-mm-per-prompt` with transformers 5.15.0.
 
 Rules:
