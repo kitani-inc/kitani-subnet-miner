@@ -16,3 +16,6 @@ kitani-miner = "kitani_miner.main:main"
 kitani-miner-check = "kitani_miner.check:main"
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.setuptools]
+packages = ["kitani_miner"]
