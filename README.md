@@ -108,6 +108,7 @@ Other options:
 | `--upstream-model <id>=<served name>` | Your server serves the model under another name |
 | `--upstream-ca ca.pem` | Your model server uses HTTPS with a private CA |
 | `KITANI_MINER_UPSTREAM_KEY=...` | Your model server needs an API key |
+| `--gpu-class rtx5090` | GPU model reported to the gateway; detected from `nvidia-smi` by default |
 | `--gateway wss://...` (repeatable) | Connect to several gateways; concurrency is split between them |
 
 ### Keep it running (systemd)
