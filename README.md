@@ -42,7 +42,7 @@ admission and the spot checks afterwards.
 | Model id (`--served-model-name`) | Hugging Face repo @ revision | Extra flags |
 |---|---|---|
 | `z-ai/glm-5.3-flash-uncensored` | `dealignai/GLM-5.3-Flash-UNCENSORED-NVFP4` @ `745aac2ff0f10acf961f396df3f9418598aa7327` | `--reasoning-parser glm45 --tool-call-parser glm47 --enable-auto-tool-choice` |
-| `qwen/qwen3.8-27b-uncensored` | `orcarouter/Qwen3.8-27B-Uncensored-NVFP4` @ `8d4383a4105f9a53adae560fd34c3afca9fb84ac` | `--reasoning-parser qwen3 --tool-call-parser qwen3_coder --enable-auto-tool-choice` |
+| `qwen/qwen3.8-27b-uncensored` | `orcarouter/Qwen3.8-27B-Uncensored-NVFP4` @ `8d4383a4105f9a53adae560fd34c3afca9fb84ac` | `--reasoning-parser qwen3 --tool-call-parser qwen3_coder --enable-auto-tool-choice --limit-mm-per-prompt '{"image":0,"video":0}'` |
 
 ```bash
 pip install vllm==0.27.1
@@ -52,6 +52,9 @@ vllm serve dealignai/GLM-5.3-Flash-UNCENSORED-NVFP4 \
   --host 127.0.0.1 --port 8000 --max-logprobs 20 \
   --reasoning-parser glm45 --tool-call-parser glm47 --enable-auto-tool-choice
 ```
+
+Qwen on vLLM 0.27.1 does not start without `--limit-mm-per-prompt '{"image":0,"video":0}'` (the
+multimodal processor fails on its warm-up prompt). Text-only serving is all the subnet needs.
 
 Rules:
 - Bind vLLM to `127.0.0.1`. Only the miner on the same machine should reach it.
@@ -146,6 +149,10 @@ reconnect and pass the model test again:
 - Private tier: failing attestation.
 
 Test requests look exactly like customer requests, so serve everything with the real model.
+
+Batching shifts NVFP4 numerics a little, so a periodic re-check that fails while you are busy is
+retried once with your model idle (the gateway pauses new traffic to it for up to two minutes).
+Only a failure on an idle miner removes the model.
 
 ## 7. Troubleshooting
 
