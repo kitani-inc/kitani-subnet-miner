@@ -1,0 +1,44 @@
+# vLLM config for qwen/qwen3.8-27b-uncensored on the Kitani subnet (netuid 132).
+# This is the reference deployment's config. Run it with:
+#   vllm serve --config configs/qwen3.8-27b-uncensored.yaml
+#
+# MUST stay exactly as here, or the model test fails:
+#   model / revision, hf-overrides, default-chat-template-kwargs, the two parsers.
+# Safe to change for your GPU: max-model-len, gpu-memory-utilization, max-num-seqs,
+#   max-num-batched-tokens, port.
+model: orcarouter/Qwen3.8-27B-Uncensored-NVFP4
+revision: 8d4383a4105f9a53adae560fd34c3afca9fb84ac
+served-model-name: qwen/qwen3.8-27b-uncensored
+host: 127.0.0.1
+port: 8000
+max-logprobs: 20
+
+# Thinking is off by default for subnet traffic. Without this the model writes reasoning first and
+# fails the model test with top1=0.
+default-chat-template-kwargs:
+  enable_thinking: false
+
+# YaRN rope scaling used by the reference. It changes every logit, so keep it even with a short
+# max-model-len.
+hf-overrides:
+  text_config:
+    rope_parameters:
+      mrope_interleaved: true
+      mrope_section: [11, 11, 10]
+      rope_type: yarn
+      rope_theta: 10000000
+      partial_rotary_factor: 0.25
+      factor: 4.0
+      original_max_position_embeddings: 262144
+
+reasoning-parser: qwen3
+tool-call-parser: qwen3_coder
+enable-auto-tool-choice: true
+
+# Fit to your GPU. The reference runs 1048576 on a large card; 32768-65536 fits an RTX 5090.
+max-model-len: 65536
+gpu-memory-utilization: 0.92
+max-num-seqs: 16
+max-num-batched-tokens: 8192
+enable-chunked-prefill: true
+enable-prefix-caching: true

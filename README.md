@@ -42,7 +42,7 @@ admission and the spot checks afterwards.
 | Model id (`--served-model-name`) | Hugging Face repo @ revision | Extra flags |
 |---|---|---|
 | `z-ai/glm-5.3-flash-uncensored` | `dealignai/GLM-5.3-Flash-UNCENSORED-NVFP4` @ `745aac2ff0f10acf961f396df3f9418598aa7327` | `--reasoning-parser glm45 --tool-call-parser glm47 --enable-auto-tool-choice` |
-| `qwen/qwen3.8-27b-uncensored` | `orcarouter/Qwen3.8-27B-Uncensored-NVFP4` @ `8d4383a4105f9a53adae560fd34c3afca9fb84ac` | `--reasoning-parser qwen3 --tool-call-parser qwen3_coder --enable-auto-tool-choice --limit-mm-per-prompt '{"image":0,"video":0}'` |
+| `qwen/qwen3.8-27b-uncensored` | `orcarouter/Qwen3.8-27B-Uncensored-NVFP4` @ `8d4383a4105f9a53adae560fd34c3afca9fb84ac` | Use [`configs/qwen3.8-27b-uncensored.yaml`](configs/qwen3.8-27b-uncensored.yaml) (below) |
 
 ```bash
 pip install vllm==0.27.1
@@ -53,12 +53,29 @@ vllm serve dealignai/GLM-5.3-Flash-UNCENSORED-NVFP4 \
   --reasoning-parser glm45 --tool-call-parser glm47 --enable-auto-tool-choice
 ```
 
-Qwen on vLLM 0.27.1 does not start without `--limit-mm-per-prompt '{"image":0,"video":0}'` (the
-multimodal processor fails on its warm-up prompt). Text-only serving is all the subnet needs.
+### Qwen: use the reference config
+
+Qwen must run with the exact config of the reference deployment, in
+[`configs/qwen3.8-27b-uncensored.yaml`](configs/qwen3.8-27b-uncensored.yaml), and with
+**transformers 5.15.0** (vLLM 0.27.1 allows newer, but 5.25+ loads the model through a different
+processor and fails the model test):
+
+```bash
+pip install vllm==0.27.1 "transformers==5.15.0"
+vllm serve --config configs/qwen3.8-27b-uncensored.yaml
+```
+
+Two settings in it matter most. Without them the model test fails even on the right weights:
+- `default-chat-template-kwargs: {enable_thinking: false}`. Otherwise the model writes reasoning
+  first and scores top1 = 0.
+- `hf-overrides` (YaRN rope scaling). It changes every logit, so keep it even with a short context.
+
+Lower `max-model-len`, `gpu-memory-utilization` and `max-num-seqs` to fit your GPU; those don't
+affect the test. You should not need `--limit-mm-per-prompt` with transformers 5.15.0.
 
 Rules:
 - Bind vLLM to `127.0.0.1`. Only the miner on the same machine should reach it.
-- Keep the model's bundled chat template.
+- Keep the model's bundled chat template (no `--chat-template` override).
 - `--max-logprobs` must be at least 5. The gateway asks for logprobs on every request, and a reply
   without them counts as cheating. Don't put a proxy in front that strips them.
 
