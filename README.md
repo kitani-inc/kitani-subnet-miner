@@ -1,0 +1,168 @@
+# Kitani subnet miner
+
+Mine on the **Kitani Bittensor subnet (netuid 132)**. You run a model with vLLM, and `kitani-miner`
+connects it to the Kitani gateway. The gateway sends you paid customer requests from
+[api.kitani.ai](https://kitani.ai). You earn emissions for the paid traffic you serve, your uptime and
+your verification work. The miner only dials out, so you never need an open port.
+
+- Gateway: `wss://subnet.kitani.ai/v1/subnet/miner`
+- Validators: [kitani-subnet-validator](https://github.com/kitani-inc/kitani-subnet-validator)
+- Full protocol and gateway source: [kitani-subnet](https://github.com/kitani-inc/kitani-subnet)
+
+## 1. What you need
+
+| | Open tier (launch) | Private tier (later) |
+|---|---|---|
+| Hardware | Any NVIDIA GPU that runs the model (NVFP4 needs Blackwell, e.g. B200, RTX PRO 6000, RTX 5090) | Intel TDX host + H100/H200/B200 in confidential-computing mode |
+| You run | Your own vLLM + `kitani-miner` | The released Kitani confidential-VM image ([tee-image/](tee-image/)) |
+| Traffic | Requests from customers who allow non-TEE serving | All customers |
+| Can you see prompts? | Yes; customers are told | No |
+
+At launch the gateway accepts **open-tier miners only**.
+
+You also need Python 3.12+, `btcli`, and some TAO to register a hotkey.
+
+## 2. Register a hotkey
+
+```bash
+pip install bittensor-cli
+btcli wallet new_coldkey --wallet.name miner
+btcli wallet new_hotkey  --wallet.name miner --wallet.hotkey default
+btcli subnet register --netuid 132 --wallet.name miner --wallet.hotkey default
+```
+
+Use **one hotkey per miner process**. To run several GPUs or models, create a hotkey for each one
+(`--wallet.hotkey gpu2`, ...) and register each of them.
+
+## 3. Serve a model with vLLM
+
+Use exactly these weights, revisions and vLLM version. Anything else fails the model test at
+admission and the spot checks afterwards.
+
+| Model id (`--served-model-name`) | Hugging Face repo @ revision | Extra flags |
+|---|---|---|
+| `z-ai/glm-5.3-flash-uncensored` | `dealignai/GLM-5.3-Flash-UNCENSORED-NVFP4` @ `745aac2ff0f10acf961f396df3f9418598aa7327` | `--reasoning-parser glm45 --tool-call-parser glm47 --enable-auto-tool-choice` |
+| `qwen/qwen3.8-27b-uncensored` | `orcarouter/Qwen3.8-27B-Uncensored-NVFP4` @ `8d4383a4105f9a53adae560fd34c3afca9fb84ac` | `--reasoning-parser qwen3 --tool-call-parser qwen3_coder --enable-auto-tool-choice` |
+
+```bash
+pip install vllm==0.27.1
+vllm serve dealignai/GLM-5.3-Flash-UNCENSORED-NVFP4 \
+  --revision 745aac2ff0f10acf961f396df3f9418598aa7327 \
+  --served-model-name z-ai/glm-5.3-flash-uncensored \
+  --host 127.0.0.1 --port 8000 --max-logprobs 20 \
+  --reasoning-parser glm45 --tool-call-parser glm47 --enable-auto-tool-choice
+```
+
+Rules:
+- Bind vLLM to `127.0.0.1`. Only the miner on the same machine should reach it.
+- Keep the model's bundled chat template.
+- `--max-logprobs` must be at least 5. The gateway asks for logprobs on every request, and a reply
+  without them counts as cheating. Don't put a proxy in front that strips them.
+
+Check it works:
+
+```bash
+curl -s http://127.0.0.1:8000/v1/models
+```
+
+## 4. Install and run the miner
+
+```bash
+pip install "kitani-miner @ git+https://github.com/kitani-inc/kitani-subnet-miner"
+kitani-miner --tier open --wallet miner --hotkey default \
+  --upstream http://127.0.0.1:8000 \
+  --model z-ai/glm-5.3-flash-uncensored=16
+```
+
+`--model <id>=<n>` sets how many requests at once you accept for that model. Set it to what your GPU
+can really sustain: timeouts and errors send traffic to other miners.
+
+Within a minute or so the log shows `admitted` with the model list. If it shows `deny`, see
+[Troubleshooting](#7-troubleshooting).
+
+Other options:
+
+| Flag / env | Use |
+|---|---|
+| `--upstream-model <id>=<served name>` | Your server serves the model under another name |
+| `--upstream-ca ca.pem` | Your model server uses HTTPS with a private CA |
+| `KITANI_MINER_UPSTREAM_KEY=...` | Your model server needs an API key |
+| `--gateway wss://...` (repeatable) | Connect to several gateways; concurrency is split between them |
+
+### Keep it running (systemd)
+
+```ini
+# /etc/systemd/system/kitani-miner.service
+[Unit]
+Description=Kitani subnet miner
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=miner
+ExecStart=/home/miner/.local/bin/kitani-miner --tier open --wallet miner --hotkey default --upstream http://127.0.0.1:8000 --model z-ai/glm-5.3-flash-uncensored=16
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+```
+
+```bash
+sudo systemctl enable --now kitani-miner
+journalctl -u kitani-miner -f
+```
+
+### Docker
+
+```bash
+docker build -t kitani-miner .
+docker run -d --restart=always --network host \
+  -v ~/.bittensor:/home/miner/.bittensor:ro \
+  kitani-miner --tier open --wallet miner --hotkey default \
+  --upstream http://127.0.0.1:8000 --model z-ai/glm-5.3-flash-uncensored=16
+```
+
+## 5. How you are scored
+
+Every epoch (about 72 minutes) the gateway computes your weight:
+
+- **65%**: your share of the paid traffic served, in USD actually charged to customers.
+- **30%**: uptime (regular liveness checks).
+- **5%**: verification work (re-running other miners' requests as a spot-check verifier).
+
+Usage is counted by the gateway with the model's own tokenizer. Whatever your server reports is ignored.
+
+## 6. What gets you zeroed
+
+Any of these zeroes you for the epoch, and the gateway stops sending you that model until you
+reconnect and pass the model test again:
+
+- Failing the model test (token-spread fingerprint) at admission or at a re-check.
+- A spot check confirmed against Kitani's reference GPU or by two independent verifiers. Spot
+  checks re-run real customer requests on other miners and compare the token distributions.
+- Answering without the logprobs the gateway asked for.
+- Returning wrong results when you are the verifier.
+- Private tier: failing attestation.
+
+Test requests look exactly like customer requests, so serve everything with the real model.
+
+## 7. Troubleshooting
+
+| `deny` reason | Meaning |
+|---|---|
+| `not_registered` | Hotkey not registered on netuid 132, or the registry has not synced yet (retry in a minute) |
+| `bad_signature` | Wrong hotkey, or a modified client |
+| `no_verified_models` | The model failed the model test (wrong weights, revision, quantisation or vLLM version) or isn't a launch model |
+| `open_tier_disabled` | This gateway is not accepting open-tier miners |
+| `missing_logprobs` | Your server returned text without logprobs |
+| `spot_check_failed` | A spot check confirmed you were not running the real model |
+| `replaced` | Another process connected with the same hotkey |
+| `frame_too_large` | A message over 256 KB; check for a proxy rewriting the stream |
+| `gateway_restarting` | Normal during upgrades; the miner reconnects automatically |
+
+## Tests
+
+```bash
+pip install -e '.[test]' && pytest -q
+```
