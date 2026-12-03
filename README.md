@@ -9,6 +9,35 @@ your verification work. The miner only dials out, so you never need an open port
 - Validators: [kitani-subnet-validator](https://github.com/kitani-inc/kitani-subnet-validator)
 - Full protocol and gateway source: [kitani-subnet](https://github.com/kitani-inc/kitani-subnet)
 
+## Why am I getting no requests?
+
+Most customer traffic on the Kitani API requires zero data retention (ZDR). The gateway sends
+those requests only to hotkeys Kitani has approved for ZDR. Without approval you are admitted and
+counted for uptime, but you only receive the smaller share of traffic from customers who allow
+open-tier serving, so you may see few or no requests.
+
+To apply:
+
+1. Run your miner until the log shows `admitted`.
+2. Email **zdrp@kitani.ai** with:
+   - the hotkey address(es) you want approved
+   - the models you serve
+   - your hosting provider
+3. Kitani sends you the ZDR Operator Agreement. Sign it and complete a short identity check.
+4. Kitani approves your hotkeys and the gateway starts routing ZDR traffic to them, usually
+   within a day of signing.
+
+What the agreement requires, in short:
+
+- No logging or storing of prompts or responses anywhere: keep vLLM request logging off
+  (`enable-log-requests: false`) and run no proxy, tracing or observability tool that records
+  content. Request metadata (timestamps, token counts, latency, errors) is fine.
+- Never read, share or train on prompts or responses.
+- Run only the published model, revision and config, on the host you declared.
+- Report any incident within 24 hours.
+
+A breach means removal from ZDR routing, zero weight, and the damages set out in the agreement.
+
 ## 1. What you need
 
 | | Open tier (launch) | Private tier (later) |
@@ -99,7 +128,7 @@ kitani-miner --tier open --wallet miner --hotkey default \
 can really sustain: timeouts and errors send traffic to other miners.
 
 Within a minute or so the log shows `admitted` with the model list. If it shows `deny`, see
-[Troubleshooting](#8-troubleshooting).
+[Troubleshooting](#7-troubleshooting).
 
 Other options:
 
@@ -173,36 +202,7 @@ Batching shifts NVFP4 numerics a little, so a periodic re-check that fails while
 retried once with your model idle (the gateway pauses new traffic to it for up to two minutes).
 Only a failure on an idle miner removes the model.
 
-## 7. Get approved for ZDR traffic
-
-Most customer traffic on the Kitani API requires zero data retention (ZDR). The gateway sends
-those requests only to hotkeys Kitani has approved for ZDR. Without approval you are admitted and
-counted for uptime, but you only receive the smaller share of traffic from customers who allow
-open-tier serving, so you may see few or no requests.
-
-To apply:
-
-1. Run your miner until the log shows `admitted`.
-2. Email **zdrp@kitani.ai** with:
-   - the hotkey address(es) you want approved
-   - the models you serve
-   - your hosting provider
-3. Kitani sends you the ZDR Operator Agreement. Sign it and complete a short identity check.
-4. Kitani approves your hotkeys and the gateway starts routing ZDR traffic to them, usually
-   within a day of signing.
-
-What the agreement requires, in short:
-
-- No logging or storing of prompts or responses anywhere: keep vLLM request logging off
-  (`enable-log-requests: false`) and run no proxy, tracing or observability tool that records
-  content. Request metadata (timestamps, token counts, latency, errors) is fine.
-- Never read, share or train on prompts or responses.
-- Run only the published model, revision and config, on the host you declared.
-- Report any incident within 24 hours.
-
-A breach means removal from ZDR routing, zero weight, and the damages set out in the agreement.
-
-## 8. Troubleshooting
+## 7. Troubleshooting
 
 | `deny` reason | Meaning |
 |---|---|
@@ -217,7 +217,7 @@ A breach means removal from ZDR routing, zero weight, and the damages set out in
 | `gateway_restarting` | Normal during upgrades; the miner reconnects automatically |
 
 Admitted but few or no requests? Your hotkey is probably not approved for ZDR traffic yet; see
-[Get approved for ZDR traffic](#7-get-approved-for-zdr-traffic).
+[Why am I getting no requests?](#why-am-i-getting-no-requests).
 
 ## Tests
 
