@@ -73,6 +73,7 @@ admission and the spot checks afterwards.
 | `z-ai/glm-5.3-flash-uncensored` | `dealignai/GLM-5.3-Flash-UNCENSORED-NVFP4` @ `745aac2ff0f10acf961f396df3f9418598aa7327` | `--reasoning-parser glm45 --tool-call-parser glm47 --enable-auto-tool-choice` |
 | `qwen/qwen3.8-27b-uncensored` | `orcarouter/Qwen3.8-27B-Uncensored-NVFP4` @ `8d4383a4105f9a53adae560fd34c3afca9fb84ac` | Use [`configs/qwen3.8-27b-uncensored.yaml`](configs/qwen3.8-27b-uncensored.yaml) (below) |
 | `qwen/qwen4-35b-a3b` | `Qwen/Qwen4-35B-A3B-FP8` @ `7e689cc8aa1658cac9c3186dacd502852f312385` | Docker image `vllm/vllm-openai:qwen4` pinned by digest, with [`configs/qwen4-35b-a3b.yaml`](configs/qwen4-35b-a3b.yaml) (below) |
+| `qwen/qwen4-35b-a3b-uncensored` | `kitaniai/Qwen4-35B-A3B-Uncensored-NVFP4` @ `1f035c5491ca519bee0a4d1df515883cd082c9bc` | **SGLang** image `lmsysorg/sglang:qwen4` pinned by digest, with [`configs/qwen4-35b-a3b-uncensored.yaml`](configs/qwen4-35b-a3b-uncensored.yaml) (below) |
 
 ```bash
 pip install vllm==0.27.1
@@ -101,6 +102,21 @@ Then run the miner with `--model qwen/qwen4-35b-a3b=<max concurrent requests>`. 
   start; report it on Discord rather than changing the config, because a different config fails the model test.
 - Reasoning is off by default (`reasoning_effort: off`); customers turn it on per request.
 - The first miner to pass the sanity checks becomes the reference for this model, so run the config unchanged.
+
+### Qwen4 Uncensored: SGLang, not vLLM
+
+Kitani's uncensored NVFP4 build was validated on SGLang, so this model runs on SGLang's `qwen4` image,
+pinned by digest. Every miner on this model must use SGLang (outputs differ slightly between engines).
+
+```bash
+docker run -d --name qwen4u --gpus all --ipc=host --shm-size 32g -p 127.0.0.1:8000:8000 \
+  -v ~/.cache/huggingface:/root/.cache/huggingface -v "$PWD/configs:/configs:ro" \
+  lmsysorg/sglang:qwen4@sha256:a574b8c4d271459718a64f9dacd5ba373fcd4e75ee99770abeab4203557eccbd \
+  python3 -m sglang.launch_server --config /configs/qwen4-35b-a3b-uncensored.yaml
+```
+
+Then run the miner with `--model qwen/qwen4-35b-a3b-uncensored=<max concurrent requests>`. Blackwell GPUs
+run NVFP4 natively; if SGLang rejects a setting in the config, post the log on Discord instead of editing it.
 
 ### Qwen: use the reference config
 
