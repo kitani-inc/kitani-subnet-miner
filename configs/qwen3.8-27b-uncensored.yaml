@@ -12,6 +12,7 @@ served-model-name: qwen/qwen3.8-27b-uncensored
 host: 127.0.0.1
 port: 8000
 max-logprobs: 20
+enable-prompt-tokens-details: true   # reports prefix-cache hits, billed at the cache rate
 
 # Thinking is off by default for subnet traffic. Without this the model writes reasoning first and
 # fails the model test with top1=0.

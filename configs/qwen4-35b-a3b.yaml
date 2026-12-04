@@ -1,0 +1,46 @@
+# vLLM config for qwen/qwen4-35b-a3b on the Kitani subnet (netuid 132).
+# Qwen4 needs vLLM's Qwen4 build, pinned by digest (the `qwen4` tag moves):
+#   docker run --gpus all --privileged --ipc=host -p 127.0.0.1:8000:8000 \
+#     -v ~/.cache/huggingface:/root/.cache/huggingface -v "$PWD/configs:/configs:ro" \
+#     -e VLLM_USE_RUST_FRONTEND=1 \
+#     vllm/vllm-openai:qwen4@sha256:63a160daa7b2c7eac713d2097c6d84d52d4ccf9a935788acdd610a563d39d286 \
+#     --config /configs/qwen4-35b-a3b.yaml
+#
+# MUST stay exactly as here, or the model test fails:
+#   the image digest, model / revision, default-chat-template-kwargs, kv-cache-dtype, attention-config,
+#   speculative-config, the two parsers.
+# Safe to change for your GPU: max-model-len, gpu-memory-utilization, max-num-seqs,
+#   max-num-batched-tokens, tensor-parallel-size, port.
+model: Qwen/Qwen4-35B-A3B-FP8
+revision: 7e689cc8aa1658cac9c3186dacd502852f312385
+served-model-name: qwen/qwen4-35b-a3b
+trust-remote-code: true
+host: 0.0.0.0            # inside the container; publish the port on 127.0.0.1 only (see above)
+port: 8000
+max-logprobs: 20
+enable-prompt-tokens-details: true
+
+# Reasoning is off by default for subnet traffic; customers turn it on per request with reasoning_effort.
+default-chat-template-kwargs:
+  reasoning_effort: "off"
+
+reasoning-parser: qwen4
+tool-call-parser: qwen4
+enable-auto-tool-choice: true
+
+kv-cache-dtype: nvfp4
+attention-config:
+  indexer_kv_dtype: fp8
+speculative-config:
+  method: mtp
+  num_speculative_tokens: 3
+  index_share_for_mtp_iteration: true
+disable-flashinfer-autotune: true
+
+tensor-parallel-size: 1
+max-model-len: auto
+gpu-memory-utilization: 0.92
+max-num-seqs: 32
+max-num-batched-tokens: 8192
+enable-chunked-prefill: true
+enable-prefix-caching: true

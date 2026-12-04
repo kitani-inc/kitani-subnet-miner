@@ -72,15 +72,35 @@ admission and the spot checks afterwards.
 |---|---|---|
 | `z-ai/glm-5.3-flash-uncensored` | `dealignai/GLM-5.3-Flash-UNCENSORED-NVFP4` @ `745aac2ff0f10acf961f396df3f9418598aa7327` | `--reasoning-parser glm45 --tool-call-parser glm47 --enable-auto-tool-choice` |
 | `qwen/qwen3.8-27b-uncensored` | `orcarouter/Qwen3.8-27B-Uncensored-NVFP4` @ `8d4383a4105f9a53adae560fd34c3afca9fb84ac` | Use [`configs/qwen3.8-27b-uncensored.yaml`](configs/qwen3.8-27b-uncensored.yaml) (below) |
+| `qwen/qwen4-35b-a3b` | `Qwen/Qwen4-35B-A3B-FP8` @ `7e689cc8aa1658cac9c3186dacd502852f312385` | Docker image `vllm/vllm-openai:qwen4` pinned by digest, with [`configs/qwen4-35b-a3b.yaml`](configs/qwen4-35b-a3b.yaml) (below) |
 
 ```bash
 pip install vllm==0.27.1
 vllm serve dealignai/GLM-5.3-Flash-UNCENSORED-NVFP4 \
   --revision 745aac2ff0f10acf961f396df3f9418598aa7327 \
   --served-model-name z-ai/glm-5.3-flash-uncensored \
-  --host 127.0.0.1 --port 8000 --max-logprobs 20 \
+  --host 127.0.0.1 --port 8000 --max-logprobs 20 --enable-prompt-tokens-details \
   --reasoning-parser glm45 --tool-call-parser glm47 --enable-auto-tool-choice
 ```
+
+### Qwen4: use vLLM's Qwen4 image and the reference config
+
+Qwen4 support is not in a vLLM release yet, so it runs from vLLM's `qwen4` image, pinned by digest so
+every miner runs the same build (the tag moves). Download the weights, then:
+
+```bash
+docker run --gpus all --privileged --ipc=host -p 127.0.0.1:8000:8000 \
+  -v ~/.cache/huggingface:/root/.cache/huggingface -v "$PWD/configs:/configs:ro" \
+  -e VLLM_USE_RUST_FRONTEND=1 \
+  vllm/vllm-openai:qwen4@sha256:63a160daa7b2c7eac713d2097c6d84d52d4ccf9a935788acdd610a563d39d286 \
+  --config /configs/qwen4-35b-a3b.yaml
+```
+
+Then run the miner with `--model qwen/qwen4-35b-a3b=<max concurrent requests>`. Notes:
+- Tested target: Blackwell data-centre GPUs (B200/B300). On RTX PRO 6000 the NVFP4 KV cache may not
+  start; report it on Discord rather than changing the config, because a different config fails the model test.
+- Reasoning is off by default (`reasoning_effort: off`); customers turn it on per request.
+- The first miner to pass the sanity checks becomes the reference for this model, so run the config unchanged.
 
 ### Qwen: use the reference config
 
