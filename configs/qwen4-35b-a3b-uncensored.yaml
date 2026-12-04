@@ -8,7 +8,7 @@
 #
 # MUST stay exactly as here, or the model test fails:
 #   the image digest, model / revision, default-chat-template-kwargs, kv-cache-dtype, attention-config,
-#   speculative-config, the two parsers.
+#   the two parsers. Keep speculative decoding (MTP) off: it makes outputs differ run to run and fails verification.
 # Safe to change for your GPU: max-model-len, gpu-memory-utilization, max-num-seqs,
 #   max-num-batched-tokens, tensor-parallel-size, port.
 model: kitaniai/Qwen4-35B-A3B-Uncensored-NVFP4
@@ -31,10 +31,6 @@ enable-auto-tool-choice: true
 kv-cache-dtype: nvfp4
 attention-config:
   indexer_kv_dtype: fp8
-speculative-config:
-  method: mtp
-  num_speculative_tokens: 3
-  index_share_for_mtp_iteration: true
 disable-flashinfer-autotune: true
 
 tensor-parallel-size: 1
