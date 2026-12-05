@@ -68,7 +68,9 @@ def verify_manifest(envelope, signers=SIGNERS):
 def stage(root, manifest, current, cohort):
     target = manifest["version"]
     old, new = version(current), version(target)
-    if manifest.get("schema") != 1 or new[:2] != old[:2] or new <= old:
+    if manifest.get("schema") != 1 or new <= old:
+        return None
+    if new[:2] != old[:2] and (manifest.get("connector_abi") != 1 or new[2] == 0):
         return None
     rollout = manifest["rollout_percent"]
     if type(rollout) is not int or not 0 <= rollout <= 100:
@@ -128,7 +130,7 @@ def supervise(args, bootstrap):
         current = bootstrap
         if pointer.exists():
             saved = pointer.read_text()
-            if version(saved)[:2] == version(bootstrap)[:2] and version(saved) > version(bootstrap):
+            if version(saved) > version(bootstrap):
                 current = saved
         status = root / "health.json"
         child = launch(root, status, current, bootstrap, args)
@@ -145,7 +147,7 @@ def supervise(args, bootstrap):
                     continue
                 next_check = time.monotonic() + random.uniform(1500, 2100)
                 try:
-                    manifest = verify_manifest(fetch("main/releases/patch.json", 8192))
+                    manifest = verify_manifest(fetch("main/releases/compatible-patch.json", 8192))
                     target = stage(root, manifest, current, cohort)
                 except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError) as exc:
                     log.warning("Patch check skipped: %s", exc)

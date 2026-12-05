@@ -24,11 +24,11 @@ def main():
     commit = git("rev-parse", "--verify", args.commit + "^{commit}").decode().strip()
     config = project(commit)
     target = config["project"].pop("version")
-    if not re.fullmatch(r"0\.2\.(0|[1-9][0-9]{0,3})", target):
-        p.error("this supervisor handles the 0.2 patch line")
-    baseline = project("v0.2.1")
+    if not re.fullmatch(r"(?:0|[1-9][0-9]{0,3})\.(?:0|[1-9][0-9]{0,3})\.[1-9][0-9]{0,3}", target):
+        p.error("target must be a patch release, such as 0.3.1")
+    baseline = project("v0.2.2")
     baseline["project"].pop("version")
-    changed = set(git("diff", "--name-only", "v0.2.1", commit, "--", "kitani_miner").decode().splitlines())
+    changed = set(git("diff", "--name-only", "v0.2.2", commit, "--", "kitani_miner").decode().splitlines())
     if config != baseline or changed - {"kitani_miner/main.py"}:
         p.error("dependency, supervisor or helper changes require a manual release")
     source = git("show", commit + ":kitani_miner/main.py")
@@ -37,12 +37,15 @@ def main():
                 and isinstance(node.value, ast.Constant)]
     if versions != [target]:
         p.error("source and package version differ")
-    message = json.dumps(dict(schema=1, version=target, commit=commit,
+    message = json.dumps(dict(schema=1, connector_abi=1, version=target, commit=commit,
                               sha256=hashlib.sha256(source).hexdigest(), rollout_percent=args.percent)).encode()
     signature = subprocess.check_output(["ssh-keygen", "-Y", "sign", "-f", str(args.key),
                                          "-n", "kitani-miner-patch-v1"], input=message)
     envelope = {k: base64.b64encode(v).decode() for k, v in [("message", message), ("signature", signature)]}
-    Path("releases/patch.json").write_text(json.dumps(envelope, indent=2) + "\n")
+    contents = json.dumps(envelope, indent=2) + "\n"
+    Path("releases/compatible-patch.json").write_text(contents)
+    if target.startswith("0.2."):
+        Path("releases/patch.json").write_text(contents)
 
 if __name__ == "__main__":
     main()

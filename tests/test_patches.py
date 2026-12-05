@@ -150,3 +150,12 @@ def test_managed_session_parks_until_resume(monkeypatch, tmp_path):
                 await asyncio.gather(task, return_exceptions=True)
     monkeypatch.setenv("KITANI_PATCH_STATUS", str(tmp_path / "health"))
     asyncio.run(asyncio.wait_for(exercise(), timeout=8))
+
+
+def test_compatible_patch_across_minor(tmp_path, monkeypatch):
+    monkeypatch.setattr(patches, "fetch", lambda *_: b"# fixture")
+    candidate = dict(manifest(), version="0.3.1")
+    assert patches.stage(tmp_path, candidate, "0.2.2", 0) is None
+    candidate["connector_abi"] = 1
+    assert patches.stage(tmp_path, candidate, "0.2.2", 0) == "0.3.1"
+    assert patches.stage(tmp_path, dict(candidate,version="0.3.0"), "0.2.2", 0) is None

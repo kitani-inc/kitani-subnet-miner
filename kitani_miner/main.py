@@ -20,7 +20,7 @@ import websockets
 from .tee import attestation_frame, gpu_evidence
 
 log = logging.getLogger("kitani-miner")
-VERSION = "0.3.0"
+VERSION = "0.2.2"
 
 
 def detect_gpu_class() -> str:
