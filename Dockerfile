@@ -1,5 +1,6 @@
 # Open-tier miner. Private-tier miners run inside the attested confidential-VM image (see tee-image/).
 FROM python:3.12-slim-bookworm
+RUN apt-get update && apt-get install -y --no-install-recommends openssh-client && rm -rf /var/lib/apt/lists/*
 RUN useradd --create-home --uid 10003 miner
 WORKDIR /app
 COPY pyproject.toml ./

@@ -20,7 +20,7 @@ import websockets
 from .tee import attestation_frame
 
 log = logging.getLogger("kitani-miner")
-VERSION = "0.2.0"
+VERSION = "0.2.1"
 
 
 def detect_gpu_class() -> str:
@@ -69,7 +69,11 @@ class Miner:
         self.upstream_verify = upstream_ca or True
         self.tasks: dict[str, asyncio.Task] = {}
         self.drain_requested = asyncio.Event()
+        self.resume = asyncio.Event()
+        self.managed = bool(os.environ.get("KITANI_PATCH_STATUS"))
         self.admitted: asyncio.Future | None = None
+        self.patch_ready = False
+        self.patch_drained = False
 
     async def run_once(self):
         session_key = secrets.token_hex(32)
@@ -87,11 +91,18 @@ class Miner:
 
             async def drain_when_requested():
                 admission = await self.admitted
-                await self.drain_requested.wait()
-                if admission.get("type") == "admit" and supports_drain:
-                    await send({"type": "drain"})
-                else:
-                    log.warning("%s does not support draining; wait for a maintenance window", self.url)
+                while True:
+                    await self.drain_requested.wait()
+                    if admission.get("type") == "admit" and supports_drain:
+                        await send({"type": "drain"})
+                    else:
+                        log.warning("%s does not support draining; wait for a maintenance window", self.url)
+                    if not self.managed:
+                        return
+                    await self.resume.wait()
+                    # A resumed connection with a drain already in flight will park and reconnect.
+                    if supports_drain:
+                        return
 
             watcher = asyncio.create_task(drain_when_requested())
             try:
@@ -115,10 +126,16 @@ class Miner:
                         await send(await asyncio.to_thread(self.attest, f["nonce"], session_key, self.gpu))
                     elif t == "admit":
                         log.info("admitted for %s", f.get("models"))
+                        self.patch_ready = supports_drain and set(f.get("models", [])) == {m["id"] for m in self.models}
                         if not self.admitted.done():
                             self.admitted.set_result(f)
                     elif t == "draining":
                         log.info("%s draining: %s active", self.url, f.get("active"))
+                        if self.managed and type(f.get("active")) is int and f["active"] == 0:
+                            # The gateway stopped assigning work. Finish local stream cleanup,
+                            # then close and park this connection until switched or resumed.
+                            await asyncio.gather(*list(self.tasks.values()), return_exceptions=True)
+                            return {"type": "parked"}
                     elif t == "deny":
                         log.error("denied: %s", f.get("reason"))
                         if not self.admitted.done():
@@ -133,6 +150,7 @@ class Miner:
                     elif t == "ping":
                         await send({"type": "pong"})
             finally:
+                self.patch_ready = self.patch_drained = False
                 watcher.cancel()
                 with suppress(asyncio.CancelledError, OSError, websockets.ConnectionClosed):
                     await watcher
@@ -175,7 +193,11 @@ class Miner:
         delay = 1.0
         while True:
             try:
-                await self.run_once()
+                result = await self.run_once()
+                if result and result.get("type") == "parked":
+                    self.patch_drained = True
+                    await self.resume.wait()
+                    self.patch_drained = False
                 delay = 1.0
             except Exception as e:
                 log.warning("connection ended: %s", e)
@@ -186,6 +208,7 @@ class Miner:
 def main():
     a = argparse.ArgumentParser()
     a.add_argument("--version", action="version", version=VERSION)
+    a.add_argument("--auto-update", action="store_true", help="opt in to signed open-tier client patches")
     a.add_argument("--wallet", default="default")
     a.add_argument("--hotkey", default="default")
     a.add_argument("--gateway", action="append",
@@ -204,6 +227,12 @@ def main():
     a.add_argument("--upstream-ca", help="trust this CA for the local server's TLS certificate")
     args = a.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    if args.auto_update:
+        import sys
+        if args.tier != "open" or sys.platform != "linux":
+            a.error("--auto-update requires an open-tier Linux miner")
+        from .patches import supervise
+        return supervise([arg for arg in sys.argv[1:] if arg != "--auto-update"], VERSION)
     models = {m.split("=")[0]: int(m.split("=")[1]) if "=" in m else 8 for m in args.model}
     gateways = args.gateway or ["wss://subnet.kitani.ai/v1/subnet/miner"]
     from bittensor_wallet import Wallet
@@ -218,11 +247,31 @@ def main():
         if hasattr(signal, "SIGUSR1"):
             def drain():
                 for miner in miners:
+                    miner.resume.clear()
                     miner.drain_requested.set()
             asyncio.get_running_loop().add_signal_handler(signal.SIGUSR1, drain)
-        await asyncio.gather(*(m.run_forever() for m in miners))
+        if os.environ.get("KITANI_PATCH_STATUS"):
+            def resume():
+                for miner in miners:
+                    miner.drain_requested.clear()
+                    miner.resume.set()
+            asyncio.get_running_loop().add_signal_handler(signal.SIGUSR2, resume)
+        async def report_health():
+            from pathlib import Path
+            from .patches import atomic_write
+            status = Path(os.environ["KITANI_PATCH_STATUS"])
+            while True:
+                atomic_write(status, json.dumps({
+                    "version": VERSION, "ready": all(m.patch_ready for m in miners),
+                    "drained": all(m.patch_drained and not m.tasks for m in miners),
+                }).encode(), durable=False)
+                await asyncio.sleep(1)
+        workers = [m.run_forever() for m in miners]
+        if os.environ.get("KITANI_PATCH_STATUS"):
+            workers.append(report_health())
+        await asyncio.gather(*workers)
     asyncio.run(run_all())
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

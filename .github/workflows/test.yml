@@ -7,4 +7,6 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
-      - run: pip install -e ".[test]" && pytest -q
+      - run: pip wheel --no-deps . -w /tmp/kitani-wheel && pip install /tmp/kitani-wheel/*.whl pytest
+      - run: cd /tmp && python -m pytest "$GITHUB_WORKSPACE/tests" -q
+      - run: kitani-miner --version
