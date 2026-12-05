@@ -260,3 +260,18 @@ Admitted but few or no requests? Your hotkey is probably not approved for ZDR tr
 ```bash
 pip install -e '.[test]' && pytest -q
 ```
+
+## Rolling upgrade to 0.2.0
+
+Upgrade one miner at a time. Record the previous commit or container image digest first. The wallet, registration, vLLM service and model weights can be reused. Version 0.1.0 requires a quiet maintenance window for its first restart. **Only send SIGUSR1 to a running 0.2.0 or newer miner** on a gateway advertising drain support. On a systemd installation use `sudo systemctl kill --kill-whom=main --signal=SIGUSR1 kitani-miner`. Wait for a fresh “draining: 0 active” log from every configured gateway. Restart the miner to resume.
+
+In the miner service user's Python environment:
+
+```sh
+python -m pip install --upgrade "kitani-miner @ git+https://github.com/kitani-inc/kitani-subnet-miner.git@v0.2.0"
+kitani-miner --version
+sudo systemctl restart kitani-miner
+journalctl -u kitani-miner -f
+```
+
+Confirm that all your expected models are admitted again. Docker operators can build the miner image from the same release tag and recreate only the miner container, retaining its wallet mount and arguments. To roll back, reinstall the recorded commit or restore the previous image and restart. On connection, 0.2.0 compares the gateway's recommended version with its installed version and logs when an upgrade is available. Updates require operator installation.
