@@ -10,6 +10,7 @@ dependencies = [
 ]
 [project.optional-dependencies]
 gpu = ["nv-attestation-sdk==2.7.3"]
+gpu-work = ["torch==2.12.0; sys_platform == 'linux'", "numpy==2.5.4; sys_platform == 'linux'"]
 test = ["pytest"]
 [project.scripts]
 kitani-miner = "kitani_miner.main:main"
@@ -21,4 +22,4 @@ testpaths = ["tests"]
 packages = ["kitani_miner"]
 
 [tool.setuptools.package-data]
-kitani_miner = ["patch_signers"]
+kitani_miner = ["patch_signers", "gpu_work.cu"]

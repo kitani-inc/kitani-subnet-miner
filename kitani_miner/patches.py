@@ -1,4 +1,4 @@
-"""Opt-in supervisor for open-tier connector-only patches. Never installs dependencies."""
+"""Signed open-tier connector updates for the installed v0.2.5 runtime."""
 import base64
 import fcntl
 import hashlib
@@ -18,8 +18,10 @@ from urllib.request import urlopen
 
 ROOT = "https://raw.githubusercontent.com/kitani-inc/kitani-subnet-miner"
 SIGNERS = Path(__file__).with_name("patch_signers")
+BUNDLE_NAMESPACE = "kitani-miner-bundle-v2"
+BUNDLE_FILES = {"main.py": 256 * 1024, "gpu_work.py": 256 * 1024, "gpu_work.cu": 128 * 1024}
 log = logging.getLogger("kitani-miner.patch")
-# Use the installed wallet, dependencies and helper modules. Only main.py is replaceable.
+# All other modules, dependencies, wallet code and the supervisor come from the installed package.
 ENTRY = """import kitani_miner,runpy,sys
 slot=sys.argv.pop(1)
 if slot: kitani_miner.__path__.insert(0,slot)
@@ -53,14 +55,14 @@ def version(value):
     return tuple(map(int, value.split(".")))
 
 
-def verify_manifest(envelope, signers=SIGNERS):
+def verify_manifest(envelope, signers=SIGNERS, namespace=BUNDLE_NAMESPACE):
     data = json.loads(envelope)
     message = base64.b64decode(data["message"], validate=True)
     with tempfile.NamedTemporaryFile() as sig:
         sig.write(base64.b64decode(data["signature"], validate=True))
         sig.flush()
         subprocess.run(["ssh-keygen", "-Y", "verify", "-f", str(signers), "-I", "miner-patches",
-                        "-n", "kitani-miner-patch-v1", "-s", sig.name], input=message, check=True,
+                        "-n", namespace, "-s", sig.name], input=message, check=True,
                        capture_output=True, timeout=10)
     return json.loads(message)
 
@@ -68,25 +70,42 @@ def verify_manifest(envelope, signers=SIGNERS):
 def stage(root, manifest, current, cohort):
     target = manifest["version"]
     old, new = version(current), version(target)
-    if manifest.get("schema") != 1 or new <= old:
+    if manifest.get("schema") != 2 or manifest.get("connector_abi") != 2 or new <= old:
         return None
-    if new[:2] != old[:2] and (manifest.get("connector_abi") != 1 or new[2] == 0):
+    if new[:2] != old[:2] and new[2] == 0:
         return None
     rollout = manifest["rollout_percent"]
     if type(rollout) is not int or not 0 <= rollout <= 100:
         raise ValueError("invalid rollout")
     if cohort >= rollout or (root / ("attempted-" + target)).exists():
         return None
-    commit, digest = manifest["commit"], manifest["sha256"]
-    if not re.fullmatch("[0-9a-f]{40}", commit) or not re.fullmatch("[0-9a-f]{64}", digest):
+    commit, files = manifest["commit"], manifest["files"]
+    if not isinstance(commit, str) or not re.fullmatch("[0-9a-f]{40}", commit):
         raise ValueError("invalid patch reference")
-    source = fetch(f"{commit}/kitani_miner/main.py", 256 * 1024)
-    if hashlib.sha256(source).hexdigest() != digest:
-        raise ValueError("patch digest mismatch")
-    compile(source, "main.py", "exec")
+    if (not isinstance(files, dict) or set(files) != set(BUNDLE_FILES)
+            or any(not isinstance(d, str) or not re.fullmatch("[0-9a-f]{64}", d) for d in files.values())):
+        raise ValueError("invalid patch files")
     slot = root / target
-    slot.mkdir(exist_ok=True)
-    atomic_write(slot / "main.py", source)
+    if slot.exists():
+        if (slot.is_symlink() or not slot.is_dir() or {p.name for p in slot.iterdir()} != set(BUNDLE_FILES)
+                or any((slot / name).is_symlink() or not (slot / name).is_file()
+                       or (slot / name).stat().st_size > limit
+                       or hashlib.sha256((slot / name).read_bytes()).hexdigest() != files[name]
+                       for name, limit in BUNDLE_FILES.items())):
+            raise ValueError("staged release differs from signed bundle")
+        return target
+    # Rename a complete directory, so a failed download cannot leave a launchable partial release.
+    with tempfile.TemporaryDirectory(dir=root, prefix=".staging-") as temp:
+        payload = Path(temp) / "payload"
+        payload.mkdir(mode=0o700)
+        for name, limit in BUNDLE_FILES.items():
+            source = fetch(f"{commit}/kitani_miner/{name}", limit)
+            if hashlib.sha256(source).hexdigest() != files[name]:
+                raise ValueError("patch digest mismatch")
+            if name.endswith(".py"):
+                compile(source, name, "exec")
+            atomic_write(payload / name, source)
+        payload.rename(slot)
     return target
 
 
@@ -122,6 +141,9 @@ def supervise(args, bootstrap):
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
     with (root / "lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        # Keep the v1 update pointer and staged single-file connectors out of this runtime.
+        root = root / "bundle-v2"
+        root.mkdir(mode=0o700, exist_ok=True)
         cohort_file = root / "cohort"
         if not cohort_file.exists():
             atomic_write(cohort_file, str(secrets.randbelow(100)).encode())
@@ -147,13 +169,14 @@ def supervise(args, bootstrap):
                     continue
                 next_check = time.monotonic() + random.uniform(1500, 2100)
                 try:
-                    manifest = verify_manifest(fetch("main/releases/compatible-patch.json", 8192))
+                    manifest = verify_manifest(fetch("main/releases/connector-bundle-v2.json", 8192))
                     target = stage(root, manifest, current, cohort)
-                except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError) as exc:
+                except (OSError, ValueError, TypeError, KeyError, SyntaxError, subprocess.SubprocessError) as exc:
                     log.warning("Patch check skipped: %s", exc)
                     continue
                 if not target:
                     continue
+                require_gpu = health(status, current, "gpu_work_capable")
                 log.info("Staged %s. Waiting for all gateways to drain", target)
                 child.send_signal(signal.SIGUSR1)
                 drain_deadline = time.monotonic() + 600
@@ -171,7 +194,7 @@ def supervise(args, bootstrap):
                 child = launch(root, status, target, bootstrap, args)
                 deadline = time.monotonic() + 300
                 while child.poll() is None and time.monotonic() < deadline:
-                    if health(status, target, "ready"):
+                    if health(status, target, "ready") and (not require_gpu or health(status, target, "gpu_work_capable")):
                         atomic_write(pointer, target.encode())
                         current = target
                         log.info("Patch %s admitted on all configured gateways", target)

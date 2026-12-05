@@ -168,7 +168,7 @@ curl -s http://127.0.0.1:8000/v1/models
 ## 4. Install and run the miner
 
 ```bash
-pip install "kitani-miner @ git+https://github.com/kitani-inc/kitani-subnet-miner"
+python -m pip install "kitani-miner[gpu-work] @ git+https://github.com/kitani-inc/kitani-subnet-miner.git@v0.2.5"
 kitani-miner --tier open --wallet miner --hotkey default \
   --upstream http://127.0.0.1:8000 \
   --model z-ai/glm-5.3-flash-uncensored=16
@@ -216,11 +216,14 @@ journalctl -u kitani-miner -f
 
 ### Docker
 
+Build from the v0.2.5 checkout on a CUDA 13.0-compatible NVIDIA host with the NVIDIA Container Toolkit installed. The open-tier image installs the GPU runtime with the connector. The example assigns host GPUs 0 and 1. Set this to the devices allocated to your service. Wallet files must be readable by the container user (UID 10003).
+
 ```bash
-docker build -t kitani-miner .
-docker run -d --restart=always --network host \
+docker build -t kitani-miner:0.2.5 .
+docker run -d --restart=always --network host --gpus '"device=0,1"' \
   -v ~/.bittensor:/home/miner/.bittensor:ro \
-  kitani-miner --tier open --wallet miner --hotkey default \
+  -v kitani-miner-state:/home/miner/.local/state \
+  kitani-miner:0.2.5 --tier open --wallet miner --hotkey default \
   --upstream http://127.0.0.1:8000 --model z-ai/glm-5.3-flash-uncensored=16
 ```
 
@@ -292,22 +295,24 @@ Confirm that all your expected models are admitted again. Docker operators can b
 
 ## Automatic connector patches (open tier, Linux)
 
-Install the bootstrap once in the Python environment used by your miner service:
+On open-tier Linux the signed updater polls automatically on installations of v0.2.3 and later. Earlier installations with an enabled updater can also receive compatible releases. Each service polls on its own schedule, drains in-flight traffic, tests admission on the new connector and rolls back a failed update.
 
-```sh
-python -m pip install --upgrade "kitani-miner @ git+https://github.com/kitani-inc/kitani-subnet-miner.git@v0.2.4"
-kitani-miner --version
-```
+| Installed updater | v0.2.5 delivery | Supported checks |
+| --- | --- | --- |
+| Existing signed single-file updater | Automatic connector patch through the existing feed | Synthetic inference comparisons with customer priority. The installed dependencies stay in place. |
+| Full v0.2.5 installation | Signed connector bundles for subsequent compatible patches | Inference comparisons and the native GPU benchmark when the assigned CUDA devices and runtime are available. |
 
-On open-tier Linux, v0.2.3 starts the signed updater automatically. Existing service arguments still work. Drain, then restart only the connector after installing. The supervisor needs OpenSSH's `ssh-keygen -Y verify`, HTTPS access to raw.githubusercontent.com, and a writable private state directory owned by the service user. For Docker, build the new image and persist the patch directory in a volume. Private-tier confidential images continue to use their measured image release process.
+The gateway checks the capabilities negotiated by each connection. A miner may run v0.2.5 and serve inference normally while native CUDA work is unavailable. During observation, missing GPU results and older versions carry no emission penalty.
 
-The supervisor checks approximately every 30 minutes. It accepts explicitly signed, compatible patches to the Python connector. Gateway admission verifies your upstream models before the supervisor commits a patch. All configured gateways must admit every configured model and support draining. The supervisor stages the patch while serving, drains the old connections, and restarts only the connector. It resumes the old client if draining takes over ten minutes. A candidate has five minutes to pass admission. On failure the supervisor allows up to two minutes for a rollback drain, returns to the previous version and skips the failed release on subsequent checks. Interrupted trials also revert on restart. The supervisor records patch messages in the miner service log.
+Install the full release to enable native CUDA work where supported. See the GPU work section below for runtime and container installation. After a manual installation, use the existing drain procedure before restarting the connector. Keep its persistent patch directory on a volume when running Docker.
 
-Automatic services use a per-service directory under `~/.local/state/kitani-miner/services`. Services explicitly using the legacy `--auto-update` flag retain `~/.local/state/kitani-miner/patches`. Set `KITANI_MINER_PATCH_DIR` to a different persistent path for each independent miner service. The installed command's `--version` reports the bootstrap version. The active connector reports its own version to the gateway. If several miners share a Unix user, configure a distinct writable patch directory for each service before upgrading. Dependency changes, wallet changes, new collection of operator data, model weights, GPU software and private images require a separate manual upgrade.
+The full v0.2.5 bootstrap fetches `releases/connector-bundle-v2.json`. It verifies the signed manifest and each file digest before staging the connector and GPU worker together. The allowlist contains `main.py`, `gpu_work.py` and `gpu_work.cu`. Wallet code, drivers, dependencies and the supervisor need a full installation to change. A failed candidate is rolled back if admission fails or a previously available GPU worker fails to become ready. All configured gateways must support draining. Older bootstraps keep their original single-file channels and rollback behavior.
 
-### Publishing an eligible patch
+By default patch state is stored under `~/.local/state/kitani-miner/services`. If you set `KITANI_MINER_PATCH_DIR`, give each service a separate persistent directory owned by its service user. The v2 bootstrap keeps its release slots and pointer in the `bundle-v2` subdirectory. The standalone `--version` command reports the installed bootstrap version. The gateway sees the active connector version.
 
-Review the diff for compatibility and data collection, test the packaged connector against the gateway, and wait for release CI to pass. Assign a new patch version in main.py and pyproject.toml. Push the tested commit and immutable version tag first. From a trusted maintainer machine use `python tools/sign_patch.py --commit <full-commit> --key <private-key-path> --percent 5`, review the generated releases/patch.json and publish the generated manifests on main. Keep the signing key offline between releases and back it up securely. After checking canary admissions and rollback logs, rerun with 100 and publish the signed manifest. Use 0 to stop new installations. Previously attempted failed versions need a new patch number. Signing-key rotation requires a manual bootstrap release.
+### Publishing compatible updates
+
+Tag and test an immutable full release. For the full v0.2.5+ bootstrap, run `python tools/sign_patch.py --bundle --commit <release-commit> --key <private-key-path> --percent 5` and publish the signed v2 manifest after review. Verify admissions before widening the rollout. For a legacy-compatible release, sign a commit that only changes the connector entry point and package version over the compatible runtime, using the same command without `--bundle`. The separate signing checks and feeds prevent new dependencies from being sent to an old installation.
 
 ### Open-ZDR GPU diagnostics
 
@@ -318,3 +323,21 @@ An older supervisor receiving a connector-only update retains its previous GPU c
 ### Non-CC Blackwell evidence for the open GPU pilot
 
 Participating open miners collect NVIDIA evidence locally. If the standard collector fails and NVIDIA's `nvattest` is already installed, the miner tries Corelib using the gateway's fresh nonce. Operators can select `KITANI_OPEN_GPU_SOURCE=corelib` or `nvml` explicitly. Corelib requires supported Blackwell hardware and device access in the rental environment. The miner never invokes sudo. An unsupported card, missing tool or denied device access reports unavailable and the miner continues serving. The private-tier attestation requirements remain separate.
+
+### GPU work trials in v0.2.5
+
+A gateway advertising `gpu_work_v1` can measure how much fresh matrix work an open-tier miner completes in a common three-second window. The connector signs the number of CUDA devices it successfully warmed and proves sampled numerical results. GPU model, partitioning, contention and system load affect throughput. Distinct MIG partitions can share one physical GPU, and the protocol permits delegated computation. The diagnostic device count comes from the connector.
+
+Install the full release with the `gpu-work` extra as shown in section 4, or run `python -m pip install '.[gpu-work]'` from the release checkout. The wheel contains the Python worker and CUDA kernel source. The worker compiles the packaged kernels locally with NVRTC. The connector environment needs Linux, Python 3.12 or newer, a compatible NVIDIA driver, CUDA-enabled PyTorch 2.12.0, NumPy 2.5.4 and CUDA 13.0 NVRTC. Installing the Linux PyTorch wheel with pip supplies the CUDA user-space runtime and compiler libraries. Mount the selected devices and host driver into the connector if the model server runs elsewhere. Validation used RTX A6000 (sm86), driver 580.126.09, CUDA 13.0, PyTorch 2.12.0+cu130 and Python 3.12.3. [PyTorch release builds](https://pytorch.org/get-started/previous-versions/)
+
+The open-tier connector automatically discovers visible devices through the CUDA driver. The default selects a single visible bare-metal device, or the devices assigned by a container or `CUDA_VISIBLE_DEVICES`. On a bare-metal host exposing several GPUs, set the service's `CUDA_VISIBLE_DEVICES` to its assigned ordinals, GPU UUIDs or MIG identifiers. Set visibility at the scheduler or container boundary on shared hosts. To select a subset explicitly, add `--gpu-work-devices 0,1`. These indices are relative to the visible set, so a mask of `2,4` makes logical 0 and 1 refer to host ordinals 2 and 4. A missing runtime, empty device assignment, insufficient memory or failed warmup leaves ordinary serving available. A slow successful warmup on a drain-capable gateway finishes active streams before reconnecting to advertise the signed capability. GPU work uses TLS, with numeric loopback WebSockets supported for local tests. [NVIDIA container device assignment](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/docker-specialized.html)
+
+Open-tier miners also negotiate `serving_probe_v1` when a gateway offers it. A marked synthetic request runs on the existing model upstream while customer slots are idle. A customer request on any gateway connection preempts these diagnostics. Compatible older bootstraps can receive this feature in a signed connector-only update using their existing dependencies. The numerical CUDA worker requires the full package and local runtime.
+
+The worker starts only when the connector has no active inference requests on any of its gateway connections. The gateway chooses the same batch size for all miners in a wave. Two independent low-priority streams can use each selected GPU when there is sufficient device memory. The worker starts at most one trial per minute per process. A new customer job, drain, cancellation or disconnect stops scheduling probe work. A sub-batch already submitted to CUDA can finish. The worker sends only the contiguous prefix completed by the deadline and holds host-side openings for at most 22 seconds. Its retained-proof budget is at most 1.125 GiB and at most a quarter of detected available host memory. The guard reads Linux memory availability and the process’s cgroup v1 or v2 memory limits, including ancestors. Unreadable or low headroom disables the trial or ends it early. After the last kernel drains, the connector releases unused PyTorch allocator scratch for other processes.
+
+To check the CUDA arithmetic and Merkle commitment locally, run the following on an assigned, idle GPU from this checkout with pytest installed. The test computes the full 2048 × 2048 output and compares a signed element and the full root with an independent CPU reference.
+
+```sh
+KITANI_GPU_WORK_TEST_DEVICE=0 python -m pytest -q tests/test_gpu_work.py -k exact_cuda
+```
