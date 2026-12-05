@@ -23,28 +23,11 @@ import websockets
 from .tee import attestation_frame
 
 log = logging.getLogger("kitani-miner")
-VERSION = "0.2.5"
+VERSION = "0.2.4"
 OFFICIAL_GATEWAY = "wss://subnet.kitani.ai/v1/subnet/miner"
 
 
 _GPU_SDK_LOCK = threading.Lock()
-
-
-class EvidenceUnavailable(RuntimeError):
-    """A bounded diagnostic code, never a hardware identity or eligibility verdict."""
-
-
-def _corelib_unavailable_reason():
-    # Inspect NVIDIA's architecture field only for troubleshooting. Never use it as proof.
-    try:
-        result = subprocess.run(["nvidia-smi", "-q", "-x"], capture_output=True, text=True,
-                                timeout=5, check=True)
-        arch = re.findall(r"<product_architecture>([^<]+)</product_architecture>", result.stdout)
-        if arch and all(a in {"Maxwell", "Pascal", "Volta", "Turing", "Ampere", "Ada Lovelace", "Hopper"} for a in arch):
-            return "corelib_unsupported_arch"
-    except (OSError, subprocess.SubprocessError):
-        pass
-    return "corelib_missing"
 
 
 def _open_nvml_evidence(nonce_hex: str) -> list:
@@ -67,52 +50,30 @@ def open_gpu_evidence(nonce_hex: str) -> list:
         raise ValueError("invalid gateway nonce")
     source = os.environ.get("KITANI_OPEN_GPU_SOURCE", "auto")
     if source not in {"auto", "corelib", "nvml"}:
-        raise EvidenceUnavailable("invalid_collector")
+        raise ValueError("invalid open GPU collector")
     if source != "corelib":
         try:
             with _GPU_SDK_LOCK:
                 return _open_nvml_evidence(nonce_hex)
         except Exception:
-            if source == "nvml":
-                raise EvidenceUnavailable("nvml_unavailable")
-    if not shutil.which("nvattest"):
-        raise EvidenceUnavailable(_corelib_unavailable_reason())
-    try:
-        result = subprocess.run(
-            ["nvattest", "collect-evidence", "--gpu-evidence-source=corelib",
-             "--gpu-architecture=blackwell", "--format=json", f"--nonce={nonce_hex}"],
-            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-            check=True, timeout=20,
-        )
-    except subprocess.TimeoutExpired:
-        raise EvidenceUnavailable("corelib_timeout")
-    except (OSError, subprocess.CalledProcessError):
-        raise EvidenceUnavailable("corelib_failed")
+            if source == "nvml" or not shutil.which("nvattest"):
+                raise
+    result = subprocess.run(
+        ["nvattest", "collect-evidence", "--gpu-evidence-source=corelib",
+         "--gpu-architecture=blackwell", "--format=json", f"--nonce={nonce_hex}"],
+        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+        check=True, timeout=20,
+    )
     report = json.loads(result.stdout)
     items = report.get("evidences", [])
-    if report.get("result_code") != 0:
-        raise EvidenceUnavailable("corelib_failed")
-    if len(items) != 1:
-        raise EvidenceUnavailable("multiple_reports" if len(items) > 1 else "no_report")
+    if report.get("result_code") != 0 or len(items) != 1:
+        return []
     item = items[0]
     if item.get("nonce", "").lower() != nonce_hex or not item.get("certificate") or not item.get("evidence"):
-        raise EvidenceUnavailable("invalid_report")
+        return []
     if item.get("arch") != "BLACKWELL":
-        raise EvidenceUnavailable("invalid_report")
+        return []
     return [{"arch": item["arch"], "certificate": item["certificate"], "evidence": item["evidence"]}]
-
-
-def open_gpu_frame(nonce: str) -> dict:
-    try:
-        evidence = open_gpu_evidence(nonce)
-        if len(evidence) == 1:
-            return {"type": "open_gpu_evidence", "evidence": evidence}
-        reason = "multiple_reports" if evidence else "no_report"
-    except EvidenceUnavailable as exc:
-        reason = str(exc)
-    except Exception:
-        reason = "collector_failed"
-    return {"type": "open_gpu_evidence", "evidence": [], "reason": reason}
 
 
 def detect_gpu_class() -> str:
@@ -185,10 +146,12 @@ class Miner:
             next_gpu_challenge = 0.0
 
             async def report_gpu(nonce):
-                frame = await asyncio.to_thread(open_gpu_frame, nonce)
-                if "reason" in frame:
-                    log.warning("Open GPU evidence unavailable (%s); continuing to serve", frame["reason"])
-                await send(frame)
+                try:
+                    evidence = await asyncio.to_thread(open_gpu_evidence, nonce)
+                except Exception as exc:
+                    log.warning("Open GPU pilot evidence unavailable (%s); continuing to serve", type(exc).__name__)
+                    evidence = []
+                await send({"type": "open_gpu_evidence", "evidence": evidence if len(evidence) == 1 else []})
 
 
             async def drain_when_requested():
@@ -321,7 +284,6 @@ class Miner:
 
 def main():
     a = argparse.ArgumentParser()
-    a.add_argument("--check-open-gpu", action="store_true", help="test local evidence collection with a fresh nonce")
     a.add_argument("--version", action="version", version=VERSION)
     a.add_argument("--open-gpu-pilot", action="store_true", help="share NVIDIA GPU attestation evidence with the configured gateway for the open-ZDR pilot")
     a.add_argument("--auto-update", action="store_true", help="accepted for compatibility; signed patches are automatic on open-tier Linux")
@@ -331,7 +293,7 @@ def main():
                    help="gateway websocket URL; repeat to connect to several gateway instances (HA). "
                         "Each model's concurrency is split across them")
     a.add_argument("--upstream", default="http://127.0.0.1:8000", help="local vLLM OpenAI server")
-    a.add_argument("--model", action="append", help="model_id=max_concurrency, repeatable")
+    a.add_argument("--model", action="append", required=True, help="model_id=max_concurrency, repeatable")
     a.add_argument("--tier", choices=["private", "open"], default="private",
                    help="private: TEE-attested (TDX + NVIDIA CC). open: any GPU, model-verified and spot-checked")
     a.add_argument("--no-tee", action="store_true", help="development gateways only")
@@ -342,12 +304,6 @@ def main():
                    help="model_id=served_name when the local server uses another name, repeatable")
     a.add_argument("--upstream-ca", help="trust this CA for the local server's TLS certificate")
     args = a.parse_args()
-    if args.check_open_gpu:
-        frame = open_gpu_frame(secrets.token_hex(32))
-        print(json.dumps({"collected": bool(frame["evidence"]), "reason": frame.get("reason")}))
-        return 0 if frame["evidence"] else 1
-    if not args.model:
-        a.error("--model is required for serving")
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     if args.open_gpu_pilot and (args.tier != "open" or len(args.model) != 1):
         a.error("--open-gpu-pilot requires open tier and exactly one model")
