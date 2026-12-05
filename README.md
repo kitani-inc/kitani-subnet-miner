@@ -71,6 +71,7 @@ admission and the spot checks afterwards.
 | `qwen/qwen3.8-27b-uncensored` | `orcarouter/Qwen3.8-27B-Uncensored-NVFP4` @ `8d4383a4105f9a53adae560fd34c3afca9fb84ac` | Use [`configs/qwen3.8-27b-uncensored.yaml`](configs/qwen3.8-27b-uncensored.yaml) (below) |
 | `qwen/qwen4-35b-a3b` | `Qwen/Qwen4-35B-A3B-FP8` @ `7e689cc8aa1658cac9c3186dacd502852f312385` | Docker image `vllm/vllm-openai:qwen4` pinned by digest, with [`configs/qwen4-35b-a3b.yaml`](configs/qwen4-35b-a3b.yaml) (below) |
 | `qwen/qwen4-35b-a3b-uncensored` | `kitaniai/Qwen4-35B-A3B-Uncensored-NVFP4` @ `1f035c5491ca519bee0a4d1df515883cd082c9bc` | Same vLLM Qwen4 image as Qwen4, with [`configs/qwen4-35b-a3b-uncensored.yaml`](configs/qwen4-35b-a3b-uncensored.yaml) (below) |
+| `qwen/qwen4-35b-a3b-abliterated` | `slugger2333/Qwen4-35B-A3B-FP8-Abliterated` @ `41c3a9479477acd87ee12abe0c6f113db1c97471` | Same vLLM Qwen4 image as Qwen4, with [`configs/qwen4-35b-a3b-abliterated.yaml`](configs/qwen4-35b-a3b-abliterated.yaml) (below) |
 
 ```bash
 pip install vllm==0.27.1
@@ -114,6 +115,22 @@ docker run -d --name qwen4u --gpus all --privileged --ipc=host -p 127.0.0.1:8000
 
 Then run the miner with `--model qwen/qwen4-35b-a3b-uncensored=<max concurrent requests>`. Needs a Blackwell
 GPU for NVFP4 weights. If vLLM fails to load the checkpoint, post the log on Discord instead of editing the config.
+
+### Qwen4 Abliterated: same image and settings as Qwen4
+
+An abliterated (refusal-removed) FP8 fine-tune of `Qwen/Qwen4-35B-A3B-FP8`. It runs on the same pinned
+vLLM Qwen4 image with the same settings as Qwen4; only the weights differ:
+
+```bash
+docker run -d --name qwen4a --gpus all --privileged --ipc=host -p 127.0.0.1:8000:8000 \
+  -v ~/.cache/huggingface:/root/.cache/huggingface -v "$PWD/configs:/configs:ro" \
+  -e VLLM_USE_RUST_FRONTEND=1 \
+  vllm/vllm-openai:qwen4@sha256:63a160daa7b2c7eac713d2097c6d84d52d4ccf9a935788acdd610a563d39d286 \
+  --config /configs/qwen4-35b-a3b-abliterated.yaml
+```
+
+Then run the miner with `--model qwen/qwen4-35b-a3b-abliterated=<max concurrent requests>`. The weights are
+60 GB of FP8, so plan for an 80 GB+ GPU, as for Qwen4.
 
 ### Qwen: use the reference config
 
