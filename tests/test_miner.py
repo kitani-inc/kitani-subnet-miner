@@ -154,7 +154,7 @@ def test_open_gpu_pilot_is_opt_in_and_single_use(monkeypatch):
     from kitani_miner import main
 
     calls = []
-    monkeypatch.setattr(main, 'gpu_evidence', lambda nonce: calls.append(nonce) or [{'fixture': True}])
+    monkeypatch.setattr(main, 'open_gpu_evidence', lambda nonce: calls.append(nonce) or [{'fixture': True}])
     class Wallet:
         ss58_address = 'fixture'
         def sign(self, _): return bytes(64)

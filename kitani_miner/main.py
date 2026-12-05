@@ -9,6 +9,8 @@ import logging
 import os
 import random
 import re
+import shutil
+import threading
 import secrets
 import signal
 import sys
@@ -18,11 +20,60 @@ import subprocess
 import httpx
 import websockets
 
-from .tee import attestation_frame, gpu_evidence
+from .tee import attestation_frame
 
 log = logging.getLogger("kitani-miner")
-VERSION = "0.2.3"
+VERSION = "0.2.4"
 OFFICIAL_GATEWAY = "wss://subnet.kitani.ai/v1/subnet/miner"
+
+
+_GPU_SDK_LOCK = threading.Lock()
+
+
+def _open_nvml_evidence(nonce_hex: str) -> list:
+    """Collect wire-format evidence for remote verification of an open session."""
+    from nv_attestation_sdk import attestation
+    client = attestation.Attestation()
+    client.reset()
+    client.set_name("kitani-miner")
+    client.set_nonce(nonce_hex)
+    client.add_verifier(attestation.Devices.GPU, attestation.Environment.REMOTE, "", "")
+    evidence = client.get_evidence()
+    if not evidence:
+        raise RuntimeError("no GPU evidence (is CC mode on?)")
+    return evidence
+
+
+def open_gpu_evidence(nonce_hex: str) -> list:
+    """Open pilot only. Operators can select NVIDIA's non-CC Blackwell collector."""
+    if not re.fullmatch(r"[a-f0-9]{64}", nonce_hex):
+        raise ValueError("invalid gateway nonce")
+    source = os.environ.get("KITANI_OPEN_GPU_SOURCE", "auto")
+    if source not in {"auto", "corelib", "nvml"}:
+        raise ValueError("invalid open GPU collector")
+    if source != "corelib":
+        try:
+            with _GPU_SDK_LOCK:
+                return _open_nvml_evidence(nonce_hex)
+        except Exception:
+            if source == "nvml" or not shutil.which("nvattest"):
+                raise
+    result = subprocess.run(
+        ["nvattest", "collect-evidence", "--gpu-evidence-source=corelib",
+         "--gpu-architecture=blackwell", "--format=json", f"--nonce={nonce_hex}"],
+        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+        check=True, timeout=20,
+    )
+    report = json.loads(result.stdout)
+    items = report.get("evidences", [])
+    if report.get("result_code") != 0 or len(items) != 1:
+        return []
+    item = items[0]
+    if item.get("nonce", "").lower() != nonce_hex or not item.get("certificate") or not item.get("evidence"):
+        return []
+    if item.get("arch") != "BLACKWELL":
+        return []
+    return [{"arch": item["arch"], "certificate": item["certificate"], "evidence": item["evidence"]}]
 
 
 def detect_gpu_class() -> str:
@@ -92,10 +143,11 @@ class Miner:
 
             supports_drain = False
             pilot_task = None
+            next_gpu_challenge = 0.0
 
             async def report_gpu(nonce):
                 try:
-                    evidence = await asyncio.to_thread(gpu_evidence, nonce)
+                    evidence = await asyncio.to_thread(open_gpu_evidence, nonce)
                 except Exception as exc:
                     log.warning("Open GPU pilot evidence unavailable (%s); continuing to serve", type(exc).__name__)
                     evidence = []
@@ -134,13 +186,15 @@ class Miner:
                         hk = self.keypair.ss58_address
                         sig = self.keypair.sign(hello_message(f["nonce"], hk, session_key, self.models, self.tier).encode())
                         await send({"type": "hello", "hotkey": hk, "session_key": session_key, "models": self.models, "tier": self.tier,
-                                    **({"open_gpu_pilot": True} if self.open_gpu_pilot else {}),
+                                    **({"open_gpu_pilot": True, "open_gpu_refresh": True} if self.open_gpu_pilot else {}),
                                     "version": VERSION, "signature": sig.hex(), "gpu_class": self.gpu_class})
                     elif t == "open_gpu_challenge":
                         if (self.open_gpu_pilot and self.tier == "open" and self.url.startswith("wss://")
-                                and self.admitted.done() and pilot_task is None
+                                and self.admitted.done() and (pilot_task is None or pilot_task.done())
+                                and asyncio.get_running_loop().time() >= next_gpu_challenge
                                 and self.admitted.result().get("models") == [f.get("model")]
                                 and isinstance(f.get("nonce"), str) and re.fullmatch("[a-f0-9]{64}", f["nonce"])):
+                            next_gpu_challenge = asyncio.get_running_loop().time() + 60
                             pilot_task = asyncio.create_task(report_gpu(f["nonce"]))
                     elif t == "attest":
                         await send(await asyncio.to_thread(self.attest, f["nonce"], session_key, self.gpu))

@@ -295,7 +295,7 @@ Confirm that all your expected models are admitted again. Docker operators can b
 Install the bootstrap once in the Python environment used by your miner service:
 
 ```sh
-python -m pip install --upgrade "kitani-miner @ git+https://github.com/kitani-inc/kitani-subnet-miner.git@v0.2.3"
+python -m pip install --upgrade "kitani-miner @ git+https://github.com/kitani-inc/kitani-subnet-miner.git@v0.2.4"
 kitani-miner --version
 ```
 
@@ -313,4 +313,8 @@ Review the diff for compatibility and data collection, test the packaged connect
 
 A full v0.2.3 installation on open-tier Linux enables GPU diagnostics for a single configured model using the official Kitani gateway. After admission, a ZDR-approved miner can receive a fresh challenge. The connector sends NVIDIA evidence to the Kitani attestor for verification through NVIDIA NRAS. Install the GPU extra on compatible NVIDIA systems (`kitani-miner[gpu]` in the tagged install command). Missing SDKs, unsupported hardware, verification failures and timeouts leave the open session serving. Multiple configured models do not participate. Existing private-tier checks still apply.
 
-An older supervisor receiving a connector-only update retains its previous GPU consent and feed. Install the full v0.2.3 package once to adopt the new defaults. Only compatible signed connector changes ship automatically; dependencies and supervisor changes require a package upgrade.
+An older supervisor receiving a connector-only update retains its previous GPU consent and feed. Install the full v0.2.4 package once to adopt the new defaults. Only compatible signed connector changes ship automatically; dependencies and supervisor changes require a package upgrade.
+
+### Non-CC Blackwell evidence for the open GPU pilot
+
+Participating open miners collect NVIDIA evidence locally. If the standard collector fails and NVIDIA's `nvattest` is already installed, the miner tries Corelib using the gateway's fresh nonce. Operators can select `KITANI_OPEN_GPU_SOURCE=corelib` or `nvml` explicitly. Corelib requires supported Blackwell hardware and device access in the rental environment. The miner never invokes sudo. An unsupported card, missing tool or denied device access reports unavailable and the miner continues serving. The private-tier attestation requirements remain separate.
