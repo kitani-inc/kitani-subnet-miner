@@ -146,3 +146,36 @@ def test_release_version_and_update_notice(caplog):
         asyncio.run(run())
     assert 'Miner update available: 9.0.0' in caplog.text
     assert 'draining: 0 active' in caplog.text
+
+
+def test_open_gpu_pilot_is_opt_in_and_single_use(monkeypatch):
+    import asyncio
+    import websockets
+    from kitani_miner import main
+
+    calls = []
+    monkeypatch.setattr(main, 'gpu_evidence', lambda nonce: calls.append(nonce) or [{'fixture': True}])
+    class Wallet:
+        ss58_address = 'fixture'
+        def sign(self, _): return bytes(64)
+
+    connect = websockets.connect
+    async def exercise(opt_in):
+        async def gateway(ws):
+            await ws.send(json.dumps(dict(type='challenge', nonce='fixture', open_tier=True)))
+            hello = json.loads(await ws.recv())
+            assert hello.get('open_gpu_pilot', False) == opt_in
+            await ws.send(json.dumps(dict(type='admit', models=['m'])))
+            for model in ('wrong', 'm', 'm'):
+                await ws.send(json.dumps(dict(type='open_gpu_challenge', nonce='f'*64, model=model)))
+            if opt_in:
+                assert json.loads(await ws.recv()) == {'type':'open_gpu_evidence', 'evidence':[{'fixture':True}]}
+        async with websockets.serve(gateway,'127.0.0.1',0) as server:
+            port = server.sockets[0].getsockname()[1]
+            monkeypatch.setattr(main.websockets,'connect',lambda *_a,**kw:connect(f'ws://127.0.0.1:{port}',**kw))
+            miner = main.Miner(Wallet(),'wss://gateway','http://localhost',{'m':1},tier='open',open_gpu_pilot=opt_in)
+            await asyncio.wait_for(miner.run_once(),5)
+    asyncio.run(exercise(False))
+    assert not calls
+    asyncio.run(exercise(True))
+    assert calls == ['f'*64]

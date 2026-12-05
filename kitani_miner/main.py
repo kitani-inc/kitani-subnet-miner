@@ -17,10 +17,10 @@ import subprocess
 import httpx
 import websockets
 
-from .tee import attestation_frame
+from .tee import attestation_frame, gpu_evidence
 
 log = logging.getLogger("kitani-miner")
-VERSION = "0.2.1"
+VERSION = "0.3.0"
 
 
 def detect_gpu_class() -> str:
@@ -54,10 +54,11 @@ class Miner:
     def __init__(self, keypair, gateway_ws: str, upstream: str, models: dict[str, int], tee: bool = True,
                  gpu: bool = True, upstream_key: str = "", attest=attestation_frame, tier: str = "private",
                  ca_file: str | None = None, upstream_models: dict[str, str] | None = None,
-                 upstream_ca: str | None = None, gpu_class: str = ""):
+                 upstream_ca: str | None = None, gpu_class: str = "", open_gpu_pilot: bool = False):
         self.keypair, self.url, self.upstream = keypair, gateway_ws, upstream.rstrip("/")
         self.models = [{"id": m, "max_concurrency": c} for m, c in models.items()]
         self.tee, self.gpu, self.attest, self.tier = tee, gpu, attest, tier
+        self.open_gpu_pilot = open_gpu_pilot
         self.gpu_class = gpu_class
         self.ssl = None
         if ca_file:
@@ -88,6 +89,16 @@ class Miner:
                     await ws.send(json.dumps(frame, separators=(",", ":")))
 
             supports_drain = False
+            pilot_task = None
+
+            async def report_gpu(nonce):
+                try:
+                    evidence = await asyncio.to_thread(gpu_evidence, nonce)
+                except Exception:
+                    log.warning("Open GPU pilot evidence unavailable")
+                    evidence = []
+                await send({"type": "open_gpu_evidence", "evidence": evidence if len(evidence) == 1 else []})
+
 
             async def drain_when_requested():
                 admission = await self.admitted
@@ -121,7 +132,14 @@ class Miner:
                         hk = self.keypair.ss58_address
                         sig = self.keypair.sign(hello_message(f["nonce"], hk, session_key, self.models, self.tier).encode())
                         await send({"type": "hello", "hotkey": hk, "session_key": session_key, "models": self.models, "tier": self.tier,
+                                    **({"open_gpu_pilot": True} if self.open_gpu_pilot else {}),
                                     "version": VERSION, "signature": sig.hex(), "gpu_class": self.gpu_class})
+                    elif t == "open_gpu_challenge":
+                        if (self.open_gpu_pilot and self.tier == "open" and self.url.startswith("wss://")
+                                and self.admitted.done() and pilot_task is None
+                                and self.admitted.result().get("models") == [f.get("model")]
+                                and isinstance(f.get("nonce"), str) and re.fullmatch("[a-f0-9]{64}", f["nonce"])):
+                            pilot_task = asyncio.create_task(report_gpu(f["nonce"]))
                     elif t == "attest":
                         await send(await asyncio.to_thread(self.attest, f["nonce"], session_key, self.gpu))
                     elif t == "admit":
@@ -151,6 +169,9 @@ class Miner:
                         await send({"type": "pong"})
             finally:
                 self.patch_ready = self.patch_drained = False
+                if pilot_task is not None:
+                    pilot_task.cancel()
+                    await asyncio.gather(pilot_task, return_exceptions=True)
                 watcher.cancel()
                 with suppress(asyncio.CancelledError, OSError, websockets.ConnectionClosed):
                     await watcher
@@ -208,6 +229,7 @@ class Miner:
 def main():
     a = argparse.ArgumentParser()
     a.add_argument("--version", action="version", version=VERSION)
+    a.add_argument("--open-gpu-pilot", action="store_true", help="share NVIDIA GPU attestation evidence with the configured gateway for the open-ZDR pilot")
     a.add_argument("--auto-update", action="store_true", help="opt in to signed open-tier client patches")
     a.add_argument("--wallet", default="default")
     a.add_argument("--hotkey", default="default")
@@ -227,6 +249,8 @@ def main():
     a.add_argument("--upstream-ca", help="trust this CA for the local server's TLS certificate")
     args = a.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    if args.open_gpu_pilot and (args.tier != "open" or len(args.model) != 1):
+        a.error("--open-gpu-pilot requires open tier and exactly one model")
     if args.auto_update:
         import sys
         if args.tier != "open" or sys.platform != "linux":
@@ -238,7 +262,7 @@ def main():
     from bittensor_wallet import Wallet
     kp = Wallet(name=args.wallet, hotkey=args.hotkey).hotkey
     miners = [Miner(kp, url, args.upstream, share, tee=not (args.no_tee or args.tier == "open"),
-                    gpu=not args.no_gpu_evidence, tier=args.tier, gpu_class=args.gpu_class or detect_gpu_class(), ca_file=args.ca_file,
+                    gpu=not args.no_gpu_evidence, tier=args.tier, open_gpu_pilot=args.open_gpu_pilot, gpu_class=args.gpu_class or detect_gpu_class(), ca_file=args.ca_file,
                     upstream_key=os.environ.get("KITANI_MINER_UPSTREAM_KEY", ""),
                     upstream_models=dict(m.split("=", 1) for m in args.upstream_model), upstream_ca=args.upstream_ca)
               for url, share in zip(gateways, split_concurrency(models, len(gateways)))]

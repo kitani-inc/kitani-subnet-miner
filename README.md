@@ -294,3 +294,7 @@ State defaults to `~/.local/state/kitani-miner/patches`. Set `KITANI_MINER_PATCH
 ### Publishing an eligible patch
 
 Review the diff for compatibility and data collection, test the packaged connector against the gateway, and wait for release CI to pass. Assign a new patch version in main.py and pyproject.toml. Push the tested commit and immutable version tag first. From a trusted maintainer machine use `python tools/sign_patch.py --commit <full-commit> --key <private-key-path> --percent 5`, review the generated releases/patch.json and publish it on main. Keep the signing key offline between releases and back it up securely. After checking canary admissions and rollback logs, rerun with 100 and publish the signed manifest. Use 0 to stop new installations. Previously attempted failed versions need a new patch number. Signing-key rotation requires a manual bootstrap release.
+
+### Volunteer open-ZDR GPU pilot
+
+With an approved open-ZDR hotkey, one configured model and a single NVIDIA GPU supporting remote attestation, install the optional gpu dependencies and add `--open-gpu-pilot` to the miner command. Coordinate the hotkey and WSS gateway with Kitani first. The connector sends NVIDIA hardware evidence to the gateway's attestor (which uses NVIDIA NRAS) once per challenged session. Participation and missing evidence have no effect on routing or rewards. This observes access to hardware; it does not certify where inference ran. This minor version requires a manual installation.
