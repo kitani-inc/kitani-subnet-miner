@@ -179,3 +179,35 @@ def test_open_gpu_pilot_is_opt_in_and_single_use(monkeypatch):
     assert not calls
     asyncio.run(exercise(True))
     assert calls == ['f'*64]
+
+def test_full_linux_bootstrap_enables_updates_and_scopes_gpu_pilot(monkeypatch):
+    import sys
+    from kitani_miner import main, patches
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.delenv("KITANI_PATCH_STATUS", raising=False)
+    monkeypatch.setenv("KITANI_MINER_PATCH_DIR", "/unused-in-test")
+    launches = []
+    monkeypatch.setattr(patches, "supervise", lambda args, version: launches.append(args))
+    for extra, pilot in [([], True), (["--auto-update"], True), (["--no-gpu-evidence"], False),
+                         (["--model", "other=1"], False), (["--gateway", "wss://example.org"], False)]:
+        monkeypatch.setattr(sys, "argv", ["kitani-miner", "--tier", "open", "--model", "model=1", *extra])
+        main.main()
+        assert ("--open-gpu-pilot" in launches[-1]) == pilot
+        assert "--auto-update" not in launches[-1]
+
+def test_managed_child_skips_supervisor(monkeypatch):
+    import sys
+    import types
+    import pytest
+    from kitani_miner import main, patches
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setenv("KITANI_PATCH_STATUS", "/test/health.json")
+    monkeypatch.setattr(sys, "argv", ["kitani-miner", "--tier", "open", "--model", "model=1"])
+    monkeypatch.setattr(patches, "supervise", lambda *_: pytest.fail("nested supervisor"))
+    class ReachedWallet(Exception):
+        pass
+    def wallet(**_):
+        raise ReachedWallet
+    monkeypatch.setitem(sys.modules, "bittensor_wallet", types.SimpleNamespace(Wallet=wallet))
+    with pytest.raises(ReachedWallet):
+        main.main()

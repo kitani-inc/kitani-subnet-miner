@@ -11,6 +11,7 @@ import random
 import re
 import secrets
 import signal
+import sys
 from contextlib import suppress
 import subprocess
 
@@ -20,7 +21,8 @@ import websockets
 from .tee import attestation_frame, gpu_evidence
 
 log = logging.getLogger("kitani-miner")
-VERSION = "0.2.2"
+VERSION = "0.2.3"
+OFFICIAL_GATEWAY = "wss://subnet.kitani.ai/v1/subnet/miner"
 
 
 def detect_gpu_class() -> str:
@@ -94,8 +96,8 @@ class Miner:
             async def report_gpu(nonce):
                 try:
                     evidence = await asyncio.to_thread(gpu_evidence, nonce)
-                except Exception:
-                    log.warning("Open GPU pilot evidence unavailable")
+                except Exception as exc:
+                    log.warning("Open GPU pilot evidence unavailable (%s); continuing to serve", type(exc).__name__)
                     evidence = []
                 await send({"type": "open_gpu_evidence", "evidence": evidence if len(evidence) == 1 else []})
 
@@ -230,7 +232,7 @@ def main():
     a = argparse.ArgumentParser()
     a.add_argument("--version", action="version", version=VERSION)
     a.add_argument("--open-gpu-pilot", action="store_true", help="share NVIDIA GPU attestation evidence with the configured gateway for the open-ZDR pilot")
-    a.add_argument("--auto-update", action="store_true", help="opt in to signed open-tier client patches")
+    a.add_argument("--auto-update", action="store_true", help="accepted for compatibility; signed patches are automatic on open-tier Linux")
     a.add_argument("--wallet", default="default")
     a.add_argument("--hotkey", default="default")
     a.add_argument("--gateway", action="append",
@@ -251,12 +253,26 @@ def main():
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     if args.open_gpu_pilot and (args.tier != "open" or len(args.model) != 1):
         a.error("--open-gpu-pilot requires open tier and exactly one model")
-    if args.auto_update:
-        import sys
-        if args.tier != "open" or sys.platform != "linux":
-            a.error("--auto-update requires an open-tier Linux miner")
+    managed_platform = args.tier == "open" and sys.platform == "linux"
+    if args.auto_update and not managed_platform:
+        a.error("--auto-update requires an open-tier Linux miner")
+    if managed_platform and not os.environ.get("KITANI_PATCH_STATUS"):
         from .patches import supervise
-        return supervise([arg for arg in sys.argv[1:] if arg != "--auto-update"], VERSION)
+        child_args = [arg for arg in sys.argv[1:] if arg != "--auto-update"]
+        # This full bootstrap enrolls eligible installations. Older supervisors
+        # only replace main.py and preserve the operator's original evidence choice.
+        gateways = args.gateway or [OFFICIAL_GATEWAY]
+        if (len(args.model) == 1 and all(url == OFFICIAL_GATEWAY for url in gateways)
+                and not args.no_gpu_evidence and not args.open_gpu_pilot):
+            child_args.append("--open-gpu-pilot")
+        if not args.auto_update and "KITANI_MINER_PATCH_DIR" not in os.environ:
+            # Separate services under the same Unix user must never share a supervisor lock.
+            from pathlib import Path
+            service = json.dumps([args.wallet, args.hotkey, sorted(gateways), args.upstream, sorted(args.model)])
+            instance = hashlib.sha256(service.encode()).hexdigest()[:20]
+            os.environ["KITANI_MINER_PATCH_DIR"] = str(Path.home() / ".local/state/kitani-miner/services" / instance)
+        log.info("Signed connector updates enabled")
+        return supervise(child_args, VERSION)
     models = {m.split("=")[0]: int(m.split("=")[1]) if "=" in m else 8 for m in args.model}
     gateways = args.gateway or ["wss://subnet.kitani.ai/v1/subnet/miner"]
     from bittensor_wallet import Wallet

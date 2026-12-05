@@ -290,27 +290,27 @@ journalctl -u kitani-miner -f
 
 Confirm that all your expected models are admitted again. Docker operators can build the miner image from the same release tag and recreate only the miner container, retaining its wallet mount and arguments. To roll back, reinstall the recorded commit or restore the previous image and restart. On connection, 0.2.0 compares the gateway's recommended version with its installed version and logs when an upgrade is available. Updates require operator installation.
 
-## Optional automatic client patches (open tier, Linux)
+## Automatic connector patches (open tier, Linux)
 
 Install the bootstrap once in the Python environment used by your miner service:
 
 ```sh
-python -m pip install --upgrade "kitani-miner @ git+https://github.com/kitani-inc/kitani-subnet-miner.git@v0.2.2"
+python -m pip install --upgrade "kitani-miner @ git+https://github.com/kitani-inc/kitani-subnet-miner.git@v0.2.3"
 kitani-miner --version
 ```
 
-Add `--auto-update` to your existing `kitani-miner --tier open ...` command. For systemd, edit the existing unit's ExecStart, keep the wallet, gateway, upstream and model arguments, then run `sudo systemctl daemon-reload` and restart only the miner at a quiet time. For an existing 0.2.0 service, follow the drain procedure above first. The supervisor needs OpenSSH's `ssh-keygen -Y verify`, HTTPS access to raw.githubusercontent.com, and a writable private state directory owned by the service user. For Docker, build the new image and persist the patch directory in a volume. Private-tier confidential images continue to use their measured image release process.
+On open-tier Linux, v0.2.3 starts the signed updater automatically. Existing service arguments still work. Drain, then restart only the connector after installing. The supervisor needs OpenSSH's `ssh-keygen -Y verify`, HTTPS access to raw.githubusercontent.com, and a writable private state directory owned by the service user. For Docker, build the new image and persist the patch directory in a volume. Private-tier confidential images continue to use their measured image release process.
 
 The supervisor checks approximately every 30 minutes. It accepts explicitly signed, compatible patches to the Python connector. Gateway admission verifies your upstream models before the supervisor commits a patch. All configured gateways must admit every configured model and support draining. The supervisor stages the patch while serving, drains the old connections, and restarts only the connector. It resumes the old client if draining takes over ten minutes. A candidate has five minutes to pass admission. On failure the supervisor allows up to two minutes for a rollback drain, returns to the previous version and skips the failed release on subsequent checks. Interrupted trials also revert on restart. The supervisor records patch messages in the miner service log.
 
-State defaults to `~/.local/state/kitani-miner/patches`. Set `KITANI_MINER_PATCH_DIR` to a different persistent path for each independent miner service. The installed command's `--version` reports the bootstrap version. The active connector reports its own version to the gateway. To opt out and return to the installed bootstrap, remove `--auto-update` and restart the miner after draining. Dependency changes, wallet changes, new collection of operator data, model weights, GPU software and private images require a separate manual upgrade.
+Automatic services use a per-service directory under `~/.local/state/kitani-miner/services`. Services explicitly using the legacy `--auto-update` flag retain `~/.local/state/kitani-miner/patches`. Set `KITANI_MINER_PATCH_DIR` to a different persistent path for each independent miner service. The installed command's `--version` reports the bootstrap version. The active connector reports its own version to the gateway. If several miners share a Unix user, configure a distinct writable patch directory for each service before upgrading. Dependency changes, wallet changes, new collection of operator data, model weights, GPU software and private images require a separate manual upgrade.
 
 ### Publishing an eligible patch
 
 Review the diff for compatibility and data collection, test the packaged connector against the gateway, and wait for release CI to pass. Assign a new patch version in main.py and pyproject.toml. Push the tested commit and immutable version tag first. From a trusted maintainer machine use `python tools/sign_patch.py --commit <full-commit> --key <private-key-path> --percent 5`, review the generated releases/patch.json and publish the generated manifests on main. Keep the signing key offline between releases and back it up securely. After checking canary admissions and rollback logs, rerun with 100 and publish the signed manifest. Use 0 to stop new installations. Previously attempted failed versions need a new patch number. Signing-key rotation requires a manual bootstrap release.
 
-### Volunteer open-ZDR GPU pilot
+### Open-ZDR GPU diagnostics
 
-With an approved open-ZDR hotkey, one configured model and a single NVIDIA GPU supporting remote attestation, install the optional gpu dependencies and add `--open-gpu-pilot` to the miner command. Coordinate the hotkey and WSS gateway with Kitani first. The connector sends NVIDIA hardware evidence to the gateway's attestor (which uses NVIDIA NRAS) once per challenged session. Participation and missing evidence have no effect on routing or rewards. This observes access to hardware; it does not certify where inference ran. The pilot is disabled unless the operator enables it.
+A full v0.2.3 installation on open-tier Linux enables GPU diagnostics for a single configured model using the official Kitani gateway. After admission, a ZDR-approved miner can receive a fresh challenge. The connector sends NVIDIA evidence to the Kitani attestor for verification through NVIDIA NRAS. Install the GPU extra on compatible NVIDIA systems (`kitani-miner[gpu]` in the tagged install command). Missing SDKs, unsupported hardware, verification failures and timeouts leave the open session serving. Multiple configured models do not participate. Existing private-tier checks still apply.
 
-A full v0.2.2 installation with --auto-update can receive compatible connector patches across minor versions, including a future v0.3.1. Existing v0.2.1 supervisors install only the connector file and continue following the 0.2.x feed. Install the v0.2.2 package once to replace that supervisor. The release signer checks dependencies and helper modules against the v0.2.2 bootstrap before signing; incompatible updates require an operator install.
+An older supervisor receiving a connector-only update retains its previous GPU consent and feed. Install the full v0.2.3 package once to adopt the new defaults. Only compatible signed connector changes ship automatically; dependencies and supervisor changes require a package upgrade.
