@@ -19,13 +19,10 @@ open-tier serving, so you may see few or no requests.
 To apply:
 
 1. Run your miner until the log shows `admitted`.
-2. Email **zdrp@kitani.ai** with:
-   - the hotkey address(es) you want approved
-   - the models you serve
-   - your hosting provider
-3. Kitani sends you the ZDR Operator Agreement. Sign it and complete a short identity check.
-4. Kitani approves your hotkeys and the gateway starts routing ZDR traffic to them, usually
-   within a day of signing.
+2. Open the [ZDR application in the provider portal](https://provider.kitani.ai/#zdr), verify your hotkey, and fill in your operator details.
+3. Sign the ZDR Operator Agreement and complete the identity check in the portal, then submit your application for review.
+
+Once approved, your hotkey is eligible for ZDR requests for the models it serves.
 
 What the agreement requires, in short:
 
