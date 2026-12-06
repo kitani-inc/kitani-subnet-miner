@@ -11,18 +11,13 @@ your verification work. The miner only dials out, so you never need an open port
 
 ## Why am I getting no requests?
 
-Most customer traffic on the Kitani API requires zero data retention (ZDR). The gateway sends
-those requests only to hotkeys Kitani has approved for ZDR. Without approval you are admitted and
-counted for uptime, but you only receive the smaller share of traffic from customers who allow
-open-tier serving, so you may see few or no requests.
+The gateway routes zero-data-retention (ZDR) requests to admitted miners with ZDR enabled for their hotkey. Kitani reviews your identity once per coldkey. You can use that verification for each of your registered SN132 hotkeys.
 
-To apply:
+1. Open [Your miner in the provider portal](https://provider.kitani.ai/#account) and sign in with the coldkey that owns your miner.
+2. If your coldkey needs verification, open the ZDR application, sign the operator agreement and submit the identity check for review.
+3. Once approved, return to **Your miner**, accept the hotkey management terms if prompted, and turn on **ZDR** for each hotkey you want to use.
 
-1. Run your miner until the log shows `admitted`.
-2. Open the [ZDR application in the provider portal](https://provider.kitani.ai/#zdr), verify your hotkey, and fill in your operator details.
-3. Sign the ZDR Operator Agreement and complete the identity check in the portal, then submit your application for review.
-
-Once approved, your hotkey is eligible for ZDR requests for the models it serves.
+New hotkeys start with ZDR off. Previously enabled hotkeys with a confirmed registered owner keep their setting. You can turn a hotkey off at any time to stop new ZDR requests. Enabled hotkeys still need model admission and available capacity.
 
 What the agreement requires, in short:
 
@@ -269,7 +264,7 @@ Only a failure on an idle miner removes the model.
 | `frame_too_large` | A message over 256 KB; check for a proxy rewriting the stream |
 | `gateway_restarting` | Normal during upgrades; the miner reconnects automatically |
 
-Admitted but few or no requests? Your hotkey is probably not approved for ZDR traffic yet; see
+Admitted but few or no requests? Check your hotkey’s ZDR switch and model availability; see
 [Why am I getting no requests?](#why-am-i-getting-no-requests).
 
 ## Tests
