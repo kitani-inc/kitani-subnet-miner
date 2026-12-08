@@ -166,7 +166,8 @@ curl -s http://127.0.0.1:8000/v1/models
 ## 4. Install and run the miner
 
 ```bash
-python -m pip install "kitani-miner[gpu-work] @ git+https://github.com/kitani-inc/kitani-subnet-miner.git@v0.2.5"
+python -m pip install "kitani-miner[gpu-work] @ git+https://github.com/kitani-inc/kitani-subnet-miner.git@558344fdb795e79a45c423cbb154136063177302"
+kitani-miner-roster
 kitani-miner --tier open --wallet miner --hotkey default \
   --upstream http://127.0.0.1:8000 \
   --model z-ai/glm-5.3-flash-uncensored=16
@@ -214,7 +215,7 @@ journalctl -u kitani-miner -f
 
 ### Docker
 
-Build from the v0.2.5 checkout on a CUDA 13.0-compatible NVIDIA host with the NVIDIA Container Toolkit installed. The open-tier image installs the GPU runtime with the connector. The example assigns host GPUs 0 and 1. Set this to the devices allocated to your service. Wallet files must be readable by the container user (UID 10003).
+Build from the same checkout used above on a CUDA 13.0-compatible NVIDIA host with the NVIDIA Container Toolkit installed. The open-tier image installs the GPU runtime with the connector. The example assigns host GPUs 0 and 1. Set this to the devices allocated to your service. Wallet files must be readable by the container user (UID 10003).
 
 ```bash
 docker build -t kitani-miner:0.2.5 .
