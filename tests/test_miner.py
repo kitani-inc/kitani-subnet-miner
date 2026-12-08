@@ -186,6 +186,9 @@ def test_full_linux_bootstrap_enables_updates_and_scopes_gpu_pilot(monkeypatch):
     monkeypatch.setattr(sys, "platform", "linux")
     monkeypatch.delenv("KITANI_PATCH_STATUS", raising=False)
     monkeypatch.setenv("KITANI_MINER_PATCH_DIR", "/unused-in-test")
+    from kitani_miner import roster
+    calls = []
+    monkeypatch.setattr(roster, "report", lambda models, stream: calls.append(models))
     launches = []
     monkeypatch.setattr(patches, "supervise", lambda args, version: launches.append(args))
     for extra, pilot in [([], True), (["--auto-update"], True), (["--no-gpu-evidence"], False),
@@ -194,6 +197,7 @@ def test_full_linux_bootstrap_enables_updates_and_scopes_gpu_pilot(monkeypatch):
         main.main()
         assert ("--open-gpu-pilot" in launches[-1]) == pilot
         assert "--auto-update" not in launches[-1]
+    assert calls == [{"model"}, {"model"}, {"model"}, {"model", "other"}]
 
 def test_managed_child_skips_supervisor(monkeypatch):
     import sys
