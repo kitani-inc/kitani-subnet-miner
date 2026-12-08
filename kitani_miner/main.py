@@ -419,6 +419,14 @@ def main():
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     if args.open_gpu_pilot and (args.tier != "open" or len(args.model) != 1):
         a.error("--open-gpu-pilot requires open tier and exactly one model")
+    # Older signed-patch installations may only receive this file.
+    if not os.environ.get("KITANI_PATCH_STATUS") and all(url == OFFICIAL_GATEWAY for url in (args.gateway or [OFFICIAL_GATEWAY])):
+        try:
+            from .roster import report
+        except ImportError:
+            pass
+        else:
+            report({model.partition("=")[0] for model in args.model}, stream=sys.stderr)
     managed_platform = args.tier == "open" and sys.platform == "linux"
     if args.auto_update and not managed_platform:
         a.error("--auto-update requires an open-tier Linux miner")
