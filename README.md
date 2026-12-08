@@ -2,8 +2,11 @@
 
 Mine on the **Kitani Bittensor subnet (netuid 132)**. You run a model with vLLM, and `kitani-miner`
 connects it to the Kitani gateway. The gateway sends you paid customer requests from
-[api.kitani.ai](https://kitani.ai). You earn emissions for the paid traffic you serve, your uptime and
-your verification work. The miner only dials out, so you never need an open port.
+[api.kitani.ai](https://kitani.ai). The inference connection is outbound. Hardware verification uses a separate restricted SSH login.
+
+**Before renting a GPU or registering a hotkey**, [check the live roster](https://subnet.kitani.ai/#roster). It shows the primary and reserve positions still unfilled for each model. Published assignments last 24 hours. A provisional count can change while miners qualify. Look up your public hotkey to see your assignment and progress toward the 100 funded requests required for selection.
+
+From this checkout, run `python3 kitani_miner/roster.py` before installing anything. A full install of this revision adds `kitani-miner-roster` and shows the counts for your selected models automatically on startup against the official gateway. Existing miners can use the web page without restarting. Follow the [SSH hardware registration instructions](https://github.com/kitani-inc/kitani-subnet/blob/main/docs/HARDWARE.md) and [verify your coldkey and sign the operator agreement](https://provider.kitani.ai/#zdr) to qualify for capacity rewards.
 
 - Gateway: `wss://subnet.kitani.ai/v1/subnet/miner`
 - Validators: [kitani-subnet-validator](https://github.com/kitani-inc/kitani-subnet-validator)
@@ -163,7 +166,8 @@ curl -s http://127.0.0.1:8000/v1/models
 ## 4. Install and run the miner
 
 ```bash
-python -m pip install "kitani-miner[gpu-work] @ git+https://github.com/kitani-inc/kitani-subnet-miner.git@v0.2.5"
+python -m pip install "kitani-miner[gpu-work] @ git+https://github.com/kitani-inc/kitani-subnet-miner.git@558344fdb795e79a45c423cbb154136063177302"
+kitani-miner-roster
 kitani-miner --tier open --wallet miner --hotkey default \
   --upstream http://127.0.0.1:8000 \
   --model z-ai/glm-5.3-flash-uncensored=16
@@ -211,7 +215,7 @@ journalctl -u kitani-miner -f
 
 ### Docker
 
-Build from the v0.2.5 checkout on a CUDA 13.0-compatible NVIDIA host with the NVIDIA Container Toolkit installed. The open-tier image installs the GPU runtime with the connector. The example assigns host GPUs 0 and 1. Set this to the devices allocated to your service. Wallet files must be readable by the container user (UID 10003).
+Build from the same checkout used above on a CUDA 13.0-compatible NVIDIA host with the NVIDIA Container Toolkit installed. The open-tier image installs the GPU runtime with the connector. The example assigns host GPUs 0 and 1. Set this to the devices allocated to your service. Wallet files must be readable by the container user (UID 10003).
 
 ```bash
 docker build -t kitani-miner:0.2.5 .
@@ -224,11 +228,9 @@ docker run -d --restart=always --network host --gpus '"device=0,1"' \
 
 ## 5. How you are scored
 
-Every epoch (about 72 minutes) the gateway computes your weight:
+The gateway scores each epoch (about 72 minutes). The capacity budget is 75% and the funded usage budget is 25%. Eligible usage rewards are also capped at 70% of funded customer spend. In an active roster epoch, primary and reserve assignments can earn capacity rewards. Eligible miners outside the roster can earn usage rewards for funded overflow requests.
 
-- **65%**: your share of the paid traffic served, in USD actually charged to customers.
-- **30%**: uptime (regular liveness checks).
-- **5%**: verification work (re-running other miners' requests as a spot-check verifier).
+The gateway publishes daily assignments at least 24 hours ahead. The previous capacity formula stays in effect whenever the published roster lacks coverage across all five models. See the [selection and payout rules](https://github.com/kitani-inc/kitani-subnet/blob/main/docs/PAID-CAPACITY.md).
 
 Usage is counted by the gateway with the model's own tokenizer. Whatever your server reports is ignored.
 

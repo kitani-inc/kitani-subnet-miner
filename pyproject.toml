@@ -14,6 +14,8 @@ gpu-work = ["torch==2.12.0; sys_platform == 'linux'", "numpy==2.5.4; sys_platfor
 test = ["pytest"]
 [project.scripts]
 kitani-miner = "kitani_miner.main:main"
+kitani-miner-roster = "kitani_miner.roster:main"
+kitani-miner-hardware = "kitani_miner.hardware:main"
 kitani-miner-check = "kitani_miner.check:main"
 [tool.pytest.ini_options]
 testpaths = ["tests"]
