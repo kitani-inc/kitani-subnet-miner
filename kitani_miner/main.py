@@ -91,6 +91,17 @@ def gpu_class_of(name: str) -> str:
     return re.sub(r"[^a-z0-9]+", "", n)[:40]
 
 
+DEEPSEEK_1214 = "openuncensored/deepseek-v4.1-flash-uncensored"
+
+
+def deepseek_limit(data: dict, served: str) -> int:
+    rows = [m for m in data["data"] if m.get("id") == served]
+    limit = rows[0].get("max_model_len") if len(rows) == 1 else None
+    if type(limit) is not int or not 1 <= limit <= 131072:
+        raise ValueError("Missing or invalid DeepSeek pilot context limit")
+    return limit
+
+
 def hello_message(nonce: str, hotkey: str, session_key: str, models: list[dict], tier: str = "private", gpu_work_v1: bool = False, gpu_work_devices: int | None = None, serving_probe_v1: bool = False) -> str:
     # JSON.stringify equivalent: no spaces, key order as given.
     digest = hashlib.sha256(json.dumps(models, separators=(",", ":"), ensure_ascii=False).encode()).hexdigest()
@@ -191,6 +202,12 @@ class Miner:
         extra = {"ssl": self.ssl} if self.ssl and self.url.startswith("wss://") else {}
         async with websockets.connect(self.url, max_size=4_000_000, ping_interval=30, **extra) as ws, \
                 httpx.AsyncClient(timeout=httpx.Timeout(600, connect=10), headers=self.headers, verify=self.upstream_verify) as http:
+            for offer in self.models:
+                if offer["id"] == DEEPSEEK_1214:
+                    response = await http.get(self.upstream + "/v1/models", timeout=10)
+                    response.raise_for_status()
+                    served = self.upstream_models.get(DEEPSEEK_1214, DEEPSEEK_1214)
+                    offer["max_model_len"] = deepseek_limit(response.json(), served)
             send_lock = asyncio.Lock()
 
             async def send(frame):

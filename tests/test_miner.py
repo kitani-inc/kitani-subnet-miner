@@ -215,3 +215,52 @@ def test_managed_child_skips_supervisor(monkeypatch):
     monkeypatch.setitem(sys.modules, "bittensor_wallet", types.SimpleNamespace(Wallet=wallet))
     with pytest.raises(ReachedWallet):
         main.main()
+
+
+def test_deepseek_context():
+    import pytest
+    from kitani_miner.main import deepseek_limit
+    for n in (8192, 131072):
+        assert deepseek_limit({"data": [{"id": "target", "max_model_len": n}]}, "target") == n
+    for n in (0, 131073, None, True, "131072"):
+        with pytest.raises(ValueError):
+            deepseek_limit({"data": [{"id": "target", "max_model_len": n}]}, "target")
+    with pytest.raises(ValueError):
+        deepseek_limit({"data": [{"id": "wrong", "max_model_len": 131072}]}, "target")
+
+
+def test_deepseek_manifest():
+    from pathlib import Path
+    from runpy import run_path
+    FILES = run_path(str(Path(__file__).parents[1] / "scripts/deepseek1214.py"))["FILES"]
+    assert len([f for f in FILES if f.endswith(".safetensors")]) == 48
+    assert all(f.startswith("model-") and len(h) == 64 for f,h in FILES.items() if f.endswith(".safetensors"))
+    assert {f for f in FILES if not f.endswith(".safetensors")} == {
+        "config.json", "tokenizer.json", "tokenizer_config.json", "chat_template.jinja", "model.safetensors.index.json"}
+
+
+def test_deepseek_smoke_protocol():
+    import httpx
+    from pathlib import Path
+    from runpy import run_path
+    check = run_path(str(Path(__file__).parents[1] / "scripts/smoke1214.py"))["check"]
+
+    def respond(req):
+        body = json.loads(req.content)
+        assert req.url.path == "/v1/chat/completions"
+        assert "authorization" not in req.headers
+        m = {"content": "391"}
+        if body.get("tools"):
+            m = {"tool_calls": [{"function": {"name": "lookup", "arguments": '{"city":"Paris"}'}}]}
+        if body["chat_template_kwargs"]["thinking"]:
+            m["reasoning"] = "test"
+        c = {"delta" if body["stream"] else "message": m, "logprobs": {"content": [{"top_logprobs": [{}]*5}]}}
+        data = {"choices": [c], "usage": {"completion_tokens": 5}}
+        if body["stream"]:
+            return httpx.Response(200, text=f"data: {json.dumps(data)}\n\ndata: [DONE]\n\n")
+        return httpx.Response(200, json=data)
+
+    with httpx.Client(transport=httpx.MockTransport(respond), base_url="http://127.0.0.1:8000") as client:
+        for case in ("chat", "tools", "reasoning"):
+            for stream in (True, False):
+                check(client, case, "test", stream)
