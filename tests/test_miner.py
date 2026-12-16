@@ -264,3 +264,29 @@ def test_deepseek_smoke_protocol():
         for case in ("chat", "tools", "reasoning"):
             for stream in (True, False):
                 check(client, case, "test", stream)
+
+
+def test_pilot_card_selection(tmp_path):
+    import os
+    import subprocess
+    from pathlib import Path
+    script = Path(__file__).parents[1] / "scripts/serve1214.sh"
+    smi = tmp_path / "nvidia-smi"
+    smi.write_text('#!/bin/sh\ni=0\nwhile [ "$i" -lt "$NUM" ]; do echo "NVIDIA RTX PRO 6000 Blackwell, 97000"; i=$((i+1)); done\n')
+    smi.chmod(0o755)
+    # Supply a synthetic MemAvailable even on CI runners with little RAM.
+    awk = tmp_path / "awk"
+    awk.write_text("""#!/bin/sh
+if [ "$2" = /proc/meminfo ]; then
+  echo "MemAvailable: 400000000 kB" | /usr/bin/awk "$1"
+else
+  exec /usr/bin/awk "$@"
+fi
+""")
+    awk.chmod(0o755)
+    for n in [2,4,6,8]:
+        env = dict(os.environ, PATH=str(tmp_path)+":"+os.environ["PATH"], NUM=str(n))
+        r = subprocess.run(["bash", str(script), "--check-only"], env=env, capture_output=True, text=True)
+        assert (r.returncode == 0) == (n in (4,8))
+        if n in (4,8):
+            assert ("-tp4.yaml" in r.stdout) == (n == 4)

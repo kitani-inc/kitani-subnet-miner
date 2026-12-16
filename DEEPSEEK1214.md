@@ -2,7 +2,7 @@
 
 Use [OpenUncensored's MIT release](https://huggingface.co/OpenUncensored/DeepSeek-V4.1-Flash-1214-Uncensored/tree/fd9ada7b1790658c30f1b930e5bcff3ca2d0a409). Retain the upstream license notices. This revision has a 48-shard FP8/MXFP4 checkpoint (~510 GB). The index omits edit.safetensors. Do not apply that edit separately.
 
-Rent one Linux x86-64 host with eight 96 GB RTX PRO 6000 Blackwell GPUs, fast peer links, at least 512 GiB host RAM (prefer 1 TiB), at least 600 GB free local NVMe for the checkpoint plus Docker storage, CUDA 13 compatible driver, NVIDIA Container Toolkit, Docker and Python 3.12. Check connectivity with nvidia-smi topo -m. Four cards cannot hold the weights. Use an isolated machine with no other workloads. No other models need an image change.
+Rent one Linux x86-64 host with four or eight 96 GB RTX PRO 6000 Blackwell GPUs, fast peer links, at least 512 GiB host RAM (prefer 1 TiB), at least 600 GB free local NVMe for the checkpoint plus Docker storage, CUDA 13 compatible driver, NVIDIA Container Toolkit, Docker and Python 3.12. Check connectivity with nvidia-smi topo -m. TP4 requires CUDA UVA and pinned host RAM. The two Engram tables with scales total 202,758,032,400 bytes. About 307.5 GB of serialized weights remain before runtime allocations and KV cache. Verify actual memory and performance before accepting traffic. Use an isolated machine with no other workloads. No other models need an image change.
 
 ## Start on the host
 
@@ -17,7 +17,7 @@ bash scripts/serve1214.sh
 docker logs -f kitani-ds1214
 ```
 
-The script checks card count, runs `python scripts/deepseek1214.py /srv/kitani/1214` (also usable alone), verifies file hashes, checks the native model registry and starts vLLM v0.33.0 by digest with TP8. Only safetensors and the exact config, tokenizer, template and index are mounted read-only. The container runs offline. No Hub credentials or checkpoint Python files are needed. If a kernel, parser or model fails, stop the rollout and retain logs. Do not enable remote code.
+The script checks card count, runs `python scripts/deepseek1214.py /srv/kitani/1214` (also usable alone), verifies file hashes, checks the native model registry and starts vLLM v0.33.0 by digest with TP4 or TP8 selected automatically. Only safetensors and the exact config, tokenizer, template and index are mounted read-only. The container runs offline. No Hub credentials or checkpoint Python files are needed. If a kernel, parser or model fails, stop the rollout and retain logs. Do not enable remote code.
 
 Once ready, stop following the logs and run:
 
@@ -44,13 +44,15 @@ sudo install -d -m 0700 -o kitani-check -g kitani-check /home/kitani-check/.ssh
 kitani-miner-hardware info
 ```
 
-Review the checker hash and sources. Install only the exact restricted authorized_keys line printed by info for kitani-check, with file mode 0600 and ownership kitani-check. Permit SSH only from approved checker sources for that login. Leave port 8000 private. With the default SSH port and all eight cards assigned:
+Review the checker hash and sources. Install only the exact restricted authorized_keys line printed by info for kitani-check, with file mode 0600 and ownership kitani-check. Permit SSH only from approved checker sources for that login. Leave port 8000 private. With the default SSH port and all four or eight cards assigned:
 
 ```bash
 gpu_args=()
 while read -r uuid; do gpu_args+=(--gpu "$uuid"); done < <(nvidia-smi --query-gpu=uuid --format=csv,noheader)
 kitani-miner-hardware register --wallet "$WALLET" --hotkey "$HOTKEY" --host "$HOST" --port 22 --user kitani-check --inference-port 8000 "${gpu_args[@]}"
-kitani-miner --tier open --wallet "$WALLET" --hotkey "$HOTKEY" --upstream http://127.0.0.1:8000 --gpu-work-devices 0,1,2,3,4,5,6,7 --model "$MODEL=8"
+N=${#gpu_args[@]}
+[[ $N == 8 || $N == 4 ]] || exit 1
+kitani-miner --tier open --wallet "$WALLET" --hotkey "$HOTKEY" --upstream http://127.0.0.1:8000 --gpu-work-devices "$(seq -s, 0 $((N-1)))" --model "$MODEL=$N"
 ```
 
-Verify admission, a passing SSH result and the load-test verdict. Eight streams is a starting target. A lone operator cannot witness itself. See the gateway mining guide. After publication run `python scripts/smoke1214.py --paid-api` from the same host with KITANI_API_KEY supplied via your secret store. This makes seven billable requests to https://api.kitani.ai/v1/chat/completions and uses only the local tokenizer for sizing.
+Verify admission, a passing SSH result and the load-test verdict. Start with one stream per GPU. Witnesses must use the same card count. A lone operator cannot witness itself. See the gateway mining guide. After publication run `python scripts/smoke1214.py --paid-api` from the same host with KITANI_API_KEY supplied via your secret store. This makes seven billable requests to https://api.kitani.ai/v1/chat/completions and uses only the local tokenizer for sizing.
