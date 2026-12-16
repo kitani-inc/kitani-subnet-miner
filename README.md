@@ -69,6 +69,7 @@ admission and the spot checks afterwards.
 | `qwen/qwen3.8-27b-uncensored` | `orcarouter/Qwen3.8-27B-Uncensored-NVFP4` @ `8d4383a4105f9a53adae560fd34c3afca9fb84ac` | Use [`configs/qwen3.8-27b-uncensored.yaml`](configs/qwen3.8-27b-uncensored.yaml) (below) |
 | `qwen/qwen4-35b-a3b` | `Qwen/Qwen4-35B-A3B-FP8` @ `7e689cc8aa1658cac9c3186dacd502852f312385` | Docker image `vllm/vllm-openai:qwen4` pinned by digest, with [`configs/qwen4-35b-a3b.yaml`](configs/qwen4-35b-a3b.yaml) (below) |
 | `qwen/qwen4-35b-a3b-uncensored` | `kitaniai/Qwen4-35B-A3B-Uncensored-NVFP4` @ `1f035c5491ca519bee0a4d1df515883cd082c9bc` | Same vLLM Qwen4 image as Qwen4, with [`configs/qwen4-35b-a3b-uncensored.yaml`](configs/qwen4-35b-a3b-uncensored.yaml) (below) |
+| `openuncensored/deepseek-v4.1-flash-uncensored` | `OpenUncensored/DeepSeek-V4.1-Flash-1214-Uncensored` @ `fd9ada7b1790658c30f1b930e5bcff3ca2d0a409` | Paid pilot only. 8× RTX PRO 6000 96 GB, TP8, 600 GB free disk. [Setup](DEEPSEEK1214.md) |
 | `qwen/qwen4-35b-a3b-abliterated` | `slugger2333/Qwen4-35B-A3B-FP8-Abliterated` @ `41c3a9479477acd87ee12abe0c6f113db1c97471` | Same vLLM Qwen4 image as Qwen4, with [`configs/qwen4-35b-a3b-abliterated.yaml`](configs/qwen4-35b-a3b-abliterated.yaml) (below) |
 
 ```bash
