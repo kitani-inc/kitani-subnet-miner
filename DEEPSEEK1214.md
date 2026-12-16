@@ -47,12 +47,18 @@ kitani-miner-hardware info
 Review the checker hash and sources. Install only the exact restricted authorized_keys line printed by info for kitani-check, with file mode 0600 and ownership kitani-check. Permit SSH only from approved checker sources for that login. Leave port 8000 private. With the default SSH port and all four or eight cards assigned:
 
 ```bash
+uuids=$(nvidia-smi --query-gpu=uuid --format=csv,noheader) || exit 1
 gpu_args=()
-while read -r uuid; do gpu_args+=(--gpu "$uuid"); done < <(nvidia-smi --query-gpu=uuid --format=csv,noheader)
-kitani-miner-hardware register --wallet "$WALLET" --hotkey "$HOTKEY" --host "$HOST" --port 22 --user kitani-check --inference-port 8000 "${gpu_args[@]}"
-N=${#gpu_args[@]}
-[[ $N == 8 || $N == 4 ]] || exit 1
-kitani-miner --tier open --wallet "$WALLET" --hotkey "$HOTKEY" --upstream http://127.0.0.1:8000 --gpu-work-devices "$(seq -s, 0 $((N-1)))" --model "$MODEL=$N"
+devices=()
+while read -r uuid; do
+  [[ -n $uuid ]] || continue
+  devices+=("${#devices[@]}")
+  gpu_args+=(--gpu "$uuid")
+done <<< "$uuids"
+N=${#devices[@]}
+[[ $N == 4 || $N == 8 ]] || { echo "Expected 4 or 8 GPUs, found $N" >&2; exit 1; }
+kitani-miner-hardware register --wallet "$WALLET" --hotkey "$HOTKEY" --host "$HOST" --port 22 --user kitani-check --inference-port 8000 "${gpu_args[@]}" || exit 1
+kitani-miner --tier open --wallet "$WALLET" --hotkey "$HOTKEY" --upstream http://127.0.0.1:8000 --gpu-work-devices "$(IFS=,; echo "${devices[*]}")" --model "$MODEL=$N"
 ```
 
 Verify admission, a passing SSH result and the load-test verdict. Start with one stream per GPU. Witnesses must use the same card count. A lone operator cannot witness itself. See the gateway mining guide. After publication run `python scripts/smoke1214.py --paid-api` from the same host with KITANI_API_KEY supplied via your secret store. This makes seven billable requests to https://api.kitani.ai/v1/chat/completions and uses only the local tokenizer for sizing.
