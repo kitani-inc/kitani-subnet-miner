@@ -1,0 +1,25 @@
+# Pilot only. See DEEPSEEK1214.md for image, checkpoint and hardware pins.
+model: /model
+served-model-name: openuncensored/deepseek-v4.1-flash-uncensored
+tokenizer: /model
+chat-template: /model/chat_template.jinja
+# Use the pinned Jinja rather than the native prompt encoder.
+tokenizer-mode: hf
+trust-remote-code: false
+load-format: safetensors
+host: 0.0.0.0
+port: 8000
+max-logprobs: 20
+reasoning-parser: deepseek_v41
+tool-call-parser: deepseek_v41
+enable-auto-tool-choice: true
+default-chat-template-kwargs:
+  reasoning_effort: "none"
+tensor-parallel-size: 8
+kv-cache-dtype: fp8
+max-model-len: 131072
+gpu-memory-utilization: 0.92
+max-num-seqs: 8
+max-num-batched-tokens: 8192
+enable-chunked-prefill: true
+enable-prefix-caching: true
