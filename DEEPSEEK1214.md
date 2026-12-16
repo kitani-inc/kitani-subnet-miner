@@ -17,7 +17,7 @@ bash scripts/serve1214.sh
 docker logs -f kitani-ds1214
 ```
 
-The script checks card count, runs `python scripts/deepseek1214.py /srv/kitani/1214` (also usable alone), verifies file hashes, checks the native model registry and starts vLLM v0.34.0 by digest with TP4 or TP8 selected automatically. Only safetensors and the exact config, tokenizer, template and index are mounted read-only. The container runs offline. No Hub credentials or checkpoint Python files are needed. If a kernel, parser or model fails, stop the rollout and retain logs. Do not enable remote code.
+The script checks card count, runs `python scripts/deepseek1214.py /srv/kitani/1214` (also usable alone), verifies file hashes, checks the native model registry and starts vLLM v0.34.0 (x86-64, CUDA 13.0.2) by digest with TP4 or TP8 selected automatically. Only safetensors and the exact config, tokenizer, template and index are mounted read-only. The container runs offline. No Hub credentials or checkpoint Python files are needed. If a kernel, parser or model fails, stop the rollout and retain logs. Do not enable remote code.
 
 Once ready, stop following the logs and run:
 
@@ -33,7 +33,7 @@ Record KV tokens, preemptions and per-device free memory at startup and during t
 
 ## Join SN132 after gateway calibration
 
-Use an existing registered hotkey on Finney. If you need to register it, run `btcli subnet register --netuid 132 --wallet.name "$WALLET" --wallet.hotkey "$HOTKEY"` on your wallet machine and review the fee. Only the named hotkey belongs on the GPU machine. Give the gateway operator its public SS58 for the pilot list. Never share wallet secrets.
+Use an existing registered hotkey on Finney. If you need to register it, run `btcli subnet register --netuid 132 --wallet.name "$WALLET" --wallet.hotkey "$HOTKEY"` on your wallet machine and review the fee. Only the named hotkey belongs on the GPU machine. The gateway checks registered hardware automatically. Wait for SSH verification and check the hardware result on the status page. Never share wallet secrets.
 
 ```bash
 export WALLET=kitani-miner HOTKEY=deepseek
@@ -49,16 +49,14 @@ Review the checker hash and sources. Install only the exact restricted authorize
 ```bash
 uuids=$(nvidia-smi --query-gpu=uuid --format=csv,noheader) || exit 1
 gpu_args=()
-devices=()
 while read -r uuid; do
   [[ -n $uuid ]] || continue
-  devices+=("${#devices[@]}")
   gpu_args+=(--gpu "$uuid")
 done <<< "$uuids"
-N=${#devices[@]}
+N=$(( ${#gpu_args[@]} / 2 ))
 [[ $N == 4 || $N == 8 ]] || { echo "Expected 4 or 8 GPUs, found $N" >&2; exit 1; }
 kitani-miner-hardware register --wallet "$WALLET" --hotkey "$HOTKEY" --host "$HOST" --port 22 --user kitani-check --inference-port 8000 "${gpu_args[@]}" || exit 1
-kitani-miner --tier open --wallet "$WALLET" --hotkey "$HOTKEY" --upstream http://127.0.0.1:8000 --gpu-work-devices "$(IFS=,; echo "${devices[*]}")" --model "$MODEL=$N"
+kitani-miner --tier open --wallet "$WALLET" --hotkey "$HOTKEY" --upstream http://127.0.0.1:8000 --gpu-work-devices "$(seq 0 $((N-1)) | paste -sd, -)" --model "$MODEL=$N"
 ```
 
 Verify admission, a passing SSH result and the load-test verdict. Start with one stream per GPU. Witnesses must use the same card count. A lone operator cannot witness itself. See the gateway mining guide. After publication run `python scripts/smoke1214.py --paid-api` from the same host with KITANI_API_KEY supplied via your secret store. This makes seven billable requests to https://api.kitani.ai/v1/chat/completions and uses only the local tokenizer for sizing.
