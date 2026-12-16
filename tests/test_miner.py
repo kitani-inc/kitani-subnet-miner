@@ -290,3 +290,28 @@ fi
         assert (r.returncode == 0) == (n in (4,8))
         if n in (4,8):
             assert ("-tp4.yaml" in r.stdout) == (n == 4)
+
+
+def test_deepseek_runbook_devices():
+    import subprocess
+    from pathlib import Path
+
+    doc = (Path(__file__).parents[1] / "DEEPSEEK1214.md").read_text()
+    snippet = doc.split("```bash\n")[-1].split("```")[0]
+    for count in (2, 4, 6, 8):
+        uuids = [f"GPU-{i}" for i in range(count)]
+        stubs = """
+MODEL=deepseek
+nvidia-smi() { printf '%s\\n' %s; }
+kitani-miner-hardware() { echo "$@"; }
+kitani-miner() { echo "$@"; }
+""" % ("%s", " ".join(uuids))
+        result = subprocess.run(["bash", "-c", stubs + snippet], capture_output=True, text=True)
+        if count not in (4, 8):
+            assert result.returncode != 0 and not result.stdout
+            continue
+        assert result.returncode == 0
+        registration, miner = result.stdout.splitlines()
+        assert registration.split(" --gpu ")[1:] == uuids
+        devices = ",".join(map(str, range(count)))
+        assert miner.endswith(f"--gpu-work-devices {devices} --model deepseek={count}")
