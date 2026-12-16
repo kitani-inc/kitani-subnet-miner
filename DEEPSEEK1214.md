@@ -17,7 +17,7 @@ bash scripts/serve1214.sh
 docker logs -f kitani-ds1214
 ```
 
-The script checks card count, runs `python scripts/deepseek1214.py /srv/kitani/1214` (also usable alone), verifies file hashes, checks the native model registry and starts vLLM v0.33.0 by digest with TP4 or TP8 selected automatically. Only safetensors and the exact config, tokenizer, template and index are mounted read-only. The container runs offline. No Hub credentials or checkpoint Python files are needed. If a kernel, parser or model fails, stop the rollout and retain logs. Do not enable remote code.
+The script checks card count, runs `python scripts/deepseek1214.py /srv/kitani/1214` (also usable alone), verifies file hashes, checks the native model registry and starts vLLM v0.34.0 by digest with TP4 or TP8 selected automatically. Only safetensors and the exact config, tokenizer, template and index are mounted read-only. The container runs offline. No Hub credentials or checkpoint Python files are needed. If a kernel, parser or model fails, stop the rollout and retain logs. Do not enable remote code.
 
 Once ready, stop following the logs and run:
 
