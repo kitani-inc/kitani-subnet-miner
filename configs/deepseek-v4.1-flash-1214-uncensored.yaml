@@ -3,7 +3,8 @@ model: /model
 served-model-name: openuncensored/deepseek-v4.1-flash-uncensored
 tokenizer: /model
 chat-template: /model/chat_template.jinja
-tokenizer-mode: deepseek_v41
+# Use the pinned Jinja rather than the native prompt encoder.
+tokenizer-mode: hf
 trust-remote-code: false
 load-format: safetensors
 host: 0.0.0.0
