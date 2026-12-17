@@ -59,4 +59,6 @@ kitani-miner-hardware register --wallet "$WALLET" --hotkey "$HOTKEY" --host "$HO
 kitani-miner --tier open --wallet "$WALLET" --hotkey "$HOTKEY" --upstream http://127.0.0.1:8000 --gpu-work-devices "$(seq 0 $((N-1)) | paste -sd, -)" --model "$MODEL=$N"
 ```
 
+If SSH passes but the signed device count is missing, update the miner package from this checkout and restart only the connector with the explicit device indices above. A CUDA work warmup failure no longer suppresses the signed assignment.
+
 Verify admission, a passing SSH result and the load-test verdict. Start with one stream per GPU. Witnesses must use the same card count. A lone operator cannot witness itself. See the gateway mining guide. After publication run `python scripts/smoke1214.py --paid-api` from the same host with KITANI_API_KEY supplied via your secret store. This makes seven billable requests to https://api.kitani.ai/v1/chat/completions and uses only the local tokenizer for sizing.

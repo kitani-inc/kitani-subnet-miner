@@ -102,14 +102,24 @@ def deepseek_limit(data: dict, served: str) -> int:
     return limit
 
 
+def declared_devices(worker, enabled, features, models):
+    if enabled:
+        return len(worker.devices)
+    if ("ds1214_devices_v1" in features and len(models) == 1 and models[0]["id"] == DEEPSEEK_1214
+            and getattr(worker, "requested_devices", None)):
+        # An explicit device assignment is signed and SSH-checked independently of CUDA work readiness.
+        return len(worker.requested_devices)
+    return None
+
+
 def hello_message(nonce: str, hotkey: str, session_key: str, models: list[dict], tier: str = "private", gpu_work_v1: bool = False, gpu_work_devices: int | None = None, serving_probe_v1: bool = False) -> str:
     # JSON.stringify equivalent: no spaces, key order as given.
     digest = hashlib.sha256(json.dumps(models, separators=(",", ":"), ensure_ascii=False).encode()).hexdigest()
     message = f"kitani-subnet/v1/hello|{nonce}|{hotkey}|{session_key}|{digest}|{tier}"
     if gpu_work_v1:
         message += "|gpu_work_v1"
-        if gpu_work_devices is not None:
-            message += f"|{gpu_work_devices}"
+    if gpu_work_devices is not None:
+        message += f"|{gpu_work_devices}"
     if serving_probe_v1:
         message += "|serving_probe_v1"
     return message
@@ -288,12 +298,13 @@ class Miner:
                                     and self.gpu_work.warmup is not None and not self.gpu_work.warmup.done()
                                     and gpu_upgrade_task is None):
                                 gpu_upgrade_task = asyncio.create_task(negotiate_late_gpu(self.gpu_work.warmup))
-                        work_devices = len(self.gpu_work.devices) if work_enabled else None
+                        work_devices = declared_devices(self.gpu_work, work_enabled, f.get("features", []), self.models)
                         sig = self.keypair.sign(hello_message(f["nonce"], hk, session_key, self.models, self.tier, work_enabled, work_devices, probe_enabled).encode())
                         await send({"type": "hello", "hotkey": hk, "session_key": session_key, "models": self.models, "tier": self.tier,
                                     **({"open_gpu_pilot": True, "open_gpu_refresh": True} if self.open_gpu_pilot else {}),
                                     **({"serving_probe_v1": True} if probe_enabled else {}),
-                                    **({"gpu_work_v1": True, "gpu_work_devices": work_devices} if work_enabled else {}),
+                                    **({"gpu_work_v1": True} if work_enabled else {}),
+                                    **({"gpu_work_devices": work_devices} if work_devices is not None else {}),
                                     "version": VERSION, "signature": sig.hex(), "gpu_class": self.gpu_class})
                     elif t == "open_gpu_challenge":
                         if (self.open_gpu_pilot and self.tier == "open" and self.url.startswith("wss://")
