@@ -315,3 +315,19 @@ kitani-miner() { echo "$@"; }
         assert registration.split(" --gpu ")[1:] == uuids
         devices = ",".join(map(str, range(count)))
         assert miner.endswith(f"--gpu-work-devices {devices} --model deepseek={count}")
+
+
+def test_deepseek_device_count_signed_without_advertising_work_readiness():
+    from types import SimpleNamespace
+    from kitani_miner.main import DEEPSEEK_1214, declared_devices
+    worker = SimpleNamespace(requested_devices=(0, 1, 2, 3), devices=())
+    models = [{"id": DEEPSEEK_1214, "max_concurrency": 2}]
+    features = ["ds1214_devices_v1"]
+    count = declared_devices(worker, False, features, models)
+    assert count == 4
+    assert declared_devices(worker, False, [], models) is None
+    assert declared_devices(None, False, features, models) is None
+    assert declared_devices(worker, False, features, [{"id": "other"}]) is None
+    signed = hello_message("n", "hk", "sk", models, "open", False, count, True)
+    assert signed.endswith("|open|4|serving_probe_v1")
+    assert "gpu_work_v1" not in signed
