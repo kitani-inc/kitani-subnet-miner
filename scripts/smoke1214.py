@@ -12,7 +12,7 @@ TOOL = {"type": "function", "function": {"name": "lookup", "parameters": {
     "type": "object", "properties": {"city": {"type": "string"}}, "required": ["city"]}}}
 
 
-def check(client, case, prompt, stream):
+def check(client, case, prompt, stream, min_prompt=0):
     effort = "low" if case == "reasoning" else "none"
     body = dict(model=MODEL, messages=[{"role": "user", "content": prompt}],
                 max_tokens=2048 if case == "reasoning" else 128, temperature=0, stream=stream)
@@ -66,7 +66,7 @@ def check(client, case, prompt, stream):
         raise ValueError("missing text or failed reasoning")
     if case == "chat" and client.base_url.host == "127.0.0.1" and not any(len(p["top_logprobs"]) >= 5 for p in logs):
         raise ValueError("no top-5 logprobs")
-    if case == "long" and (usage["prompt_tokens"] < 127000 or "violet-821" not in text):
+    if case == "long" and (usage["prompt_tokens"] < min_prompt or "violet-821" not in text):
         raise ValueError("long-context coverage or retrieval failed")
     print(json.dumps(dict(case=case, stream=stream, usage=usage,
                           seconds=round(time.monotonic()-start, 3),
@@ -78,29 +78,34 @@ def check(client, case, prompt, stream):
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--paid-api", action="store_true")
+    p.add_argument("--long-tokens", type=int, default=129000, help="target prompt size for the retrieval check")
+    p.add_argument("--long-only", action="store_true", help="skip the chat, tools and reasoning checks")
     opts = p.parse_args()
+    target = opts.long_tokens
     url = "https://api.kitani.ai" if opts.paid_api else LOCAL
     headers = {"Authorization": "Bearer " + os.environ["KITANI_API_KEY"]} if opts.paid_api else {}
-    with httpx.Client(base_url=url, headers=headers, timeout=600, trust_env=False) as client:
+    # A near-1M prefill takes tens of minutes, so the read timeout grows with the prompt.
+    with httpx.Client(base_url=url, headers=headers, timeout=max(600, target/250), trust_env=False) as client:
         for case, prompt in [("chat", "Explain how a rainbow forms in two sentences."),
                              ("tools", "Call lookup once with city Paris."),
                              ("reasoning", "Compute 17 times 23 and check your answer.")]:
             for stream in (False, True):
-                check(client, case, prompt, stream)
+                if not opts.long_only:
+                    check(client, case, prompt, stream)
         # Measure with the same local engine, even during the public API run.
-        with httpx.Client(base_url=LOCAL, timeout=60, trust_env=False) as tokenizer:
-            n = 129000
+        with httpx.Client(base_url=LOCAL, timeout=600, trust_env=False) as tokenizer:
+            n = target
             for _ in range(4):
                 prompt = "The code is violet-821.\n" + " apple"*n + "\nReturn only the code at the beginning."
                 r = tokenizer.post("/tokenize", json={"model": MODEL, "messages": [{"role":"user","content":prompt}]})
                 r.raise_for_status()
                 count = r.json()["count"]
-                if 128000 <= count <= 130000:
+                if target*0.99 <= count <= target*1.01:
                     break
-                n = min(300000, round(n*129000/count))
+                n = min(3*target, round(n*target/count))
             else:
                 raise ValueError("could not size long prompt")
-        check(client, "long", prompt, True)
+        check(client, "long", prompt, True, min_prompt=round(target*0.98))
 
 
 if __name__ == "__main__":
