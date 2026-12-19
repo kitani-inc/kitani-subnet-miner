@@ -23,7 +23,7 @@ import websockets
 from .tee import attestation_frame
 
 log = logging.getLogger("kitani-miner")
-VERSION = "0.2.5"
+VERSION = "0.2.6"
 OFFICIAL_GATEWAY = "wss://subnet.kitani.ai/v1/subnet/miner"
 
 
@@ -91,14 +91,35 @@ def gpu_class_of(name: str) -> str:
     return re.sub(r"[^a-z0-9]+", "", n)[:40]
 
 
+DEEPSEEK_1214 = "openuncensored/deepseek-v4.1-flash-uncensored"
+
+
+def deepseek_limit(data: dict, served: str) -> int:
+    rows = [m for m in data["data"] if m.get("id") == served]
+    limit = rows[0].get("max_model_len") if len(rows) == 1 else None
+    if type(limit) is not int or not 1 <= limit <= 1048576:
+        raise ValueError("Missing or invalid DeepSeek pilot context limit")
+    return limit
+
+
+def declared_devices(worker, enabled, features, models):
+    if enabled:
+        return len(worker.devices)
+    if ("ds1214_devices_v1" in features and len(models) == 1 and models[0]["id"] == DEEPSEEK_1214
+            and getattr(worker, "requested_devices", None)):
+        # An explicit device assignment is signed and SSH-checked independently of CUDA work readiness.
+        return len(worker.requested_devices)
+    return None
+
+
 def hello_message(nonce: str, hotkey: str, session_key: str, models: list[dict], tier: str = "private", gpu_work_v1: bool = False, gpu_work_devices: int | None = None, serving_probe_v1: bool = False) -> str:
     # JSON.stringify equivalent: no spaces, key order as given.
     digest = hashlib.sha256(json.dumps(models, separators=(",", ":"), ensure_ascii=False).encode()).hexdigest()
     message = f"kitani-subnet/v1/hello|{nonce}|{hotkey}|{session_key}|{digest}|{tier}"
     if gpu_work_v1:
         message += "|gpu_work_v1"
-        if gpu_work_devices is not None:
-            message += f"|{gpu_work_devices}"
+    if gpu_work_devices is not None:
+        message += f"|{gpu_work_devices}"
     if serving_probe_v1:
         message += "|serving_probe_v1"
     return message
@@ -191,6 +212,12 @@ class Miner:
         extra = {"ssl": self.ssl} if self.ssl and self.url.startswith("wss://") else {}
         async with websockets.connect(self.url, max_size=4_000_000, ping_interval=30, **extra) as ws, \
                 httpx.AsyncClient(timeout=httpx.Timeout(600, connect=10), headers=self.headers, verify=self.upstream_verify) as http:
+            for offer in self.models:
+                if offer["id"] == DEEPSEEK_1214:
+                    response = await http.get(self.upstream + "/v1/models", timeout=10)
+                    response.raise_for_status()
+                    served = self.upstream_models.get(DEEPSEEK_1214, DEEPSEEK_1214)
+                    offer["max_model_len"] = deepseek_limit(response.json(), served)
             send_lock = asyncio.Lock()
 
             async def send(frame):
@@ -271,12 +298,13 @@ class Miner:
                                     and self.gpu_work.warmup is not None and not self.gpu_work.warmup.done()
                                     and gpu_upgrade_task is None):
                                 gpu_upgrade_task = asyncio.create_task(negotiate_late_gpu(self.gpu_work.warmup))
-                        work_devices = len(self.gpu_work.devices) if work_enabled else None
+                        work_devices = declared_devices(self.gpu_work, work_enabled, f.get("features", []), self.models)
                         sig = self.keypair.sign(hello_message(f["nonce"], hk, session_key, self.models, self.tier, work_enabled, work_devices, probe_enabled).encode())
                         await send({"type": "hello", "hotkey": hk, "session_key": session_key, "models": self.models, "tier": self.tier,
                                     **({"open_gpu_pilot": True, "open_gpu_refresh": True} if self.open_gpu_pilot else {}),
                                     **({"serving_probe_v1": True} if probe_enabled else {}),
-                                    **({"gpu_work_v1": True, "gpu_work_devices": work_devices} if work_enabled else {}),
+                                    **({"gpu_work_v1": True} if work_enabled else {}),
+                                    **({"gpu_work_devices": work_devices} if work_devices is not None else {}),
                                     "version": VERSION, "signature": sig.hex(), "gpu_class": self.gpu_class})
                     elif t == "open_gpu_challenge":
                         if (self.open_gpu_pilot and self.tier == "open" and self.url.startswith("wss://")
@@ -419,6 +447,14 @@ def main():
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     if args.open_gpu_pilot and (args.tier != "open" or len(args.model) != 1):
         a.error("--open-gpu-pilot requires open tier and exactly one model")
+    # Older signed-patch installations may only receive this file.
+    if not os.environ.get("KITANI_PATCH_STATUS") and all(url == OFFICIAL_GATEWAY for url in (args.gateway or [OFFICIAL_GATEWAY])):
+        try:
+            from .roster import report
+        except ImportError:
+            pass
+        else:
+            report({model.partition("=")[0] for model in args.model}, stream=sys.stderr)
     managed_platform = args.tier == "open" and sys.platform == "linux"
     if args.auto_update and not managed_platform:
         a.error("--auto-update requires an open-tier Linux miner")
