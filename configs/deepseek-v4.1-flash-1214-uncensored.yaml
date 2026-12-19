@@ -23,3 +23,4 @@ max-num-seqs: 8
 max-num-batched-tokens: 8192
 enable-chunked-prefill: true
 enable-prefix-caching: true
+enable-prompt-tokens-details: true

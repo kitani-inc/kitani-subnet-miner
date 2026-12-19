@@ -19,6 +19,8 @@ docker logs -f kitani-ds1214
 
 The script checks card count, runs `python scripts/deepseek1214.py /srv/kitani/1214` (also usable alone), verifies file hashes, checks the native model registry and starts vLLM v0.34.0 (x86-64, CUDA 13.0.2) by digest with TP4 or TP8 selected automatically. Only safetensors and the exact config, tokenizer, template and index are mounted read-only. The container runs offline. No Hub credentials or checkpoint Python files are needed. If a kernel, parser or model fails, stop the rollout and retain logs. Do not enable remote code.
 
+Both TP4 and TP8 enable prefix caching and report cache hits in `usage.prompt_tokens_details.cached_tokens`. Existing miners must restart vLLM with the updated profile during a maintenance window to report hits. For a local check, send the same long synthetic prompt twice to the same worker and inspect the second response's usage. A cache miss is valid. Kitani excludes ZDR requests from cached-token billing.
+
 Once ready, stop following the logs and run:
 
 ```bash
