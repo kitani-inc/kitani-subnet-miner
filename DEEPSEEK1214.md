@@ -31,7 +31,22 @@ nvidia-smi --query-gpu=name,memory.free,memory.used --format=csv
 python scripts/smoke1214.py
 ```
 
-Record KV tokens, preemptions and per-device free memory at startup and during the long test. The script checks normal chat, parsed tools and reasoning in both modes, then a roughly 129k-token retrieval. TTFT and approximate decode speed use streamed deltas. Require repeat passes under concurrent traffic before increasing the 131072 total-token pilot cap. Any increase requires updating both the connector guard and gateway guard, the API catalog and the test. Vision and 1M remain unverified.
+Record KV tokens, preemptions and per-device free memory at startup and during the long test. The script checks normal chat, parsed tools and reasoning in both modes, then a roughly 129k-token retrieval. Pass `--long-tokens N` to size the retrieval prompt, and `--long-only` to skip the short checks. TTFT and approximate decode speed use streamed deltas. The total-token cap is 1048576, the model's native YaRN limit. Raising or lowering it requires updating the miner limit, the hub guard, the API catalog and their tests together. Vision remains unverified.
+
+1M check on 4x RTX PRO 6000 (TP4, fp8 KV, `max-num-batched-tokens: 4096`), 2026-12-19. vLLM reported 2,196,413 KV tokens, a maximum concurrency of 2.09x at 1M, and no preemptions. All four retrievals passed:
+
+| Prompt tokens | Cached | TTFT |
+|---|---|---|
+| 256,020 | 0 | 18.0 s |
+| 512,020 | 256,000 | 19.1 s |
+| 1,030,020 | 512,000 | 45.7 s |
+| 1,030,020 | 0 (cold) | 78.5 s |
+
+```bash
+python scripts/smoke1214.py --long-only --long-tokens 1030000
+```
+
+These were single-request runs and do not measure concurrent load.
 
 ## Join SN132 after gateway calibration
 

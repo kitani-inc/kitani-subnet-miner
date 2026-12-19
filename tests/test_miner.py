@@ -220,9 +220,9 @@ def test_managed_child_skips_supervisor(monkeypatch):
 def test_deepseek_context():
     import pytest
     from kitani_miner.main import deepseek_limit
-    for n in (8192, 131072):
+    for n in (8192, 131072, 1048576):
         assert deepseek_limit({"data": [{"id": "target", "max_model_len": n}]}, "target") == n
-    for n in (0, 131073, None, True, "131072"):
+    for n in (0, 1048577, None, True, "131072"):
         with pytest.raises(ValueError):
             deepseek_limit({"data": [{"id": "target", "max_model_len": n}]}, "target")
     with pytest.raises(ValueError):

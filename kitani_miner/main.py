@@ -97,7 +97,7 @@ DEEPSEEK_1214 = "openuncensored/deepseek-v4.1-flash-uncensored"
 def deepseek_limit(data: dict, served: str) -> int:
     rows = [m for m in data["data"] if m.get("id") == served]
     limit = rows[0].get("max_model_len") if len(rows) == 1 else None
-    if type(limit) is not int or not 1 <= limit <= 131072:
+    if type(limit) is not int or not 1 <= limit <= 1048576:
         raise ValueError("Missing or invalid DeepSeek pilot context limit")
     return limit
 
