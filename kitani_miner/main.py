@@ -23,8 +23,73 @@ import websockets
 from .tee import attestation_frame
 
 log = logging.getLogger("kitani-miner")
-VERSION = "0.2.6"
+VERSION = "0.2.7"
 OFFICIAL_GATEWAY = "wss://subnet.kitani.ai/v1/subnet/miner"
+
+
+# Only constants cross the socket. vLLM error messages may echo prompts,
+# headers or tool arguments. Never forward the body or a dynamic field path.
+_REJECTION_PARAMS = frozenset("""
+    max_tokens max_completion_tokens top_logprobs logprobs temperature top_p top_k min_p
+    presence_penalty frequency_penalty repetition_penalty reasoning_effort tools tool_choice
+    response_format structured_outputs messages stop n seed stream_options parallel_tool_calls
+""".split())
+
+
+def _classify_400(data):
+    if not isinstance(data, dict):
+        return {}
+    error = data.get("error", data)
+    if not isinstance(error, dict):
+        return {}
+    detail = data.get("detail")
+    field = error.get("param")
+    message = error.get("message")
+    if isinstance(detail, list) and len(detail) == 1 and isinstance(detail[0], dict):
+        item = detail[0]
+        loc = item.get("loc")
+        if isinstance(loc, list) and len(loc) >= 2 and loc[0] == "body":
+            field = loc[1]
+            message = item.get("msg")
+    text = message[:512].lower() if isinstance(message, str) else ""
+    param = field if isinstance(field, str) and field in _REJECTION_PARAMS else "unknown"
+    if param == "unknown" and field is None:
+        match = re.match(r"^(?:unsupported (?:qwen4 )?|invalid (?:value for )?|requested |\x60|')?([a-z_]+)\b", text)
+        if match and match[1] in _REJECTION_PARAMS:
+            param = match[1]
+    if error.get("code") == "context_length_exceeded" or "maximum context length" in text or "max model length" in text:
+        reason = "context_length"
+    elif "logprobs" in text and any(w in text for w in ("maximum", "at most", "exceed", "greater than")):
+        reason = "logprobs_limit"
+        if param == "unknown":
+            param = "top_logprobs" if "top_logprobs" in text else "logprobs"
+    elif param == "unknown":
+        return {}
+    elif "schema" in text:
+        reason = "invalid_schema"
+    elif "unsupported" in text or "not supported" in text:
+        reason = "unsupported"
+    elif "required" in text or "missing" in text:
+        reason = "missing_required"
+    elif any(w in text for w in ("at most", "greater than", "less than", "range", "between", "at least")):
+        reason = "out_of_range"
+    else:
+        reason = "invalid_parameter"
+    return {"reason": reason, "parameter": param}
+
+
+async def _rejection_400(response):
+    try:
+        async with asyncio.timeout(0.5):
+            raw = bytearray()
+            async for block in response.aiter_bytes(chunk_size=4096):
+                if len(raw) + len(block) > 16384:
+                    return {}
+                raw.extend(block)
+            return _classify_400(json.loads(raw))
+    except Exception:
+        # Even malformed, oversized or stalled bodies remain ordinary 400s.
+        return {}
 
 
 _GPU_SDK_LOCK = threading.Lock()
@@ -384,7 +449,8 @@ class Miner:
                 body = {**body, "model": self.upstream_models[body["model"]]}
             async with http.stream("POST", self.upstream + "/v1/chat/completions", json=body) as r:
                 if r.status_code != 200:
-                    await send({"type": "error", "id": sid, "message": f"upstream_{r.status_code}"})
+                    labels = await _rejection_400(r) if r.status_code == 400 else {}
+                    await send({"type": "error", "id": sid, "message": f"upstream_{r.status_code}", **labels})
                     return
                 async for line in r.aiter_lines():
                     if not line.startswith("data:"):
