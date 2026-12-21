@@ -1,6 +1,12 @@
-# DeepSeek V4.1 Flash 1214 open-tier pilot
+# DeepSeek V4.1 Flash 1214 Open tier
 
 Use [OpenUncensored's MIT release](https://huggingface.co/OpenUncensored/DeepSeek-V4.1-Flash-1214-Uncensored/tree/fd9ada7b1790658c30f1b930e5bcff3ca2d0a409). Retain the upstream license notices. This revision has a 48-shard FP8/MXFP4 checkpoint (~510 GB). The index omits edit.safetensors. Do not apply that edit separately.
+
+### Before renting
+
+Check [live launch status and online miners](https://subnet.kitani.ai/#deepseek). After hardware and model verification, eligible funded requests can earn traffic emissions. Provisional requests earn nothing. Capacity also requires a passing gateway load test and a paid roster position. The gateway needs a different operator on a different IP with the same GPU count to verify the test. A four-card host cannot verify an eight-card host.
+
+The first independent pass starts one seven-day window for everyone. For Open rosters prepared during that week, the entry threshold drops from 100 to 50 qualifying paid requests. Capacity credits on those rosters vest after 24 outage-free hours instead of 72. There is room for one primary and one reserve, each limited to four proven units. Other checks still apply. No seat, traffic volume or payout is guaranteed.
 
 Rent one Linux x86-64 host with four or eight 96 GB RTX PRO 6000 Blackwell GPUs, fast peer links, at least 512 GiB host RAM (prefer 1 TiB), at least 600 GB free local NVMe for the checkpoint plus Docker storage, CUDA 13 compatible driver, NVIDIA Container Toolkit, Docker and Python 3.12. Check connectivity with nvidia-smi topo -m. TP4 requires CUDA UVA and pinned host RAM. The two Engram tables with scales total 202,758,032,400 bytes. About 307.5 GB of serialized weights remain before runtime allocations and KV cache. Verify actual memory and performance before accepting traffic. Use an isolated machine with no other workloads. No other models need an image change.
 
