@@ -23,7 +23,7 @@ import websockets
 from .tee import attestation_frame
 
 log = logging.getLogger("kitani-miner")
-VERSION = "0.2.7"
+VERSION = "0.2.8"
 OFFICIAL_GATEWAY = "wss://subnet.kitani.ai/v1/subnet/miner"
 
 
@@ -271,18 +271,43 @@ class Miner:
                 self.probes.pop(sid, None)
         task.add_done_callback(finished)
 
+    async def refresh_context_limits(self, http):
+        # Sign a fresh snapshot on each connection, including upstream aliases.
+        for offer in self.models:
+            offer.pop("max_model_len", None)
+        try:
+            response = await http.get(self.upstream + "/v1/models", timeout=5)
+            response.raise_for_status()
+            data = response.json()
+            if not isinstance(data, dict) or not isinstance(data.get("data"), list) or not all(
+                isinstance(row, dict) for row in data["data"]
+            ):
+                raise ValueError("Invalid model catalog")
+        except (httpx.HTTPError, ValueError, UnicodeError):
+            if any(m["id"] == DEEPSEEK_1214 for m in self.models):
+                raise
+            log.warning("Context limits unavailable from /v1/models")
+            return
+        for offer in self.models:
+            model = offer["id"]
+            served = self.upstream_models.get(model, model)
+            if model == DEEPSEEK_1214:
+                offer["max_model_len"] = deepseek_limit(data, served)
+                continue
+            rows = [row for row in data["data"] if row.get("id") == served]
+            limit = rows[0].get("max_model_len") if len(rows) == 1 else None
+            if type(limit) is int and 0 < limit <= 2**53 - 1:
+                offer["max_model_len"] = limit
+            else:
+                log.warning("No unique valid max_model_len for %s", model)
+
     async def run_once(self):
         session_key = secrets.token_hex(32)
         self.admitted = asyncio.get_running_loop().create_future()
         extra = {"ssl": self.ssl} if self.ssl and self.url.startswith("wss://") else {}
         async with websockets.connect(self.url, max_size=4_000_000, ping_interval=30, **extra) as ws, \
                 httpx.AsyncClient(timeout=httpx.Timeout(600, connect=10), headers=self.headers, verify=self.upstream_verify) as http:
-            for offer in self.models:
-                if offer["id"] == DEEPSEEK_1214:
-                    response = await http.get(self.upstream + "/v1/models", timeout=10)
-                    response.raise_for_status()
-                    served = self.upstream_models.get(DEEPSEEK_1214, DEEPSEEK_1214)
-                    offer["max_model_len"] = deepseek_limit(response.json(), served)
+            await self.refresh_context_limits(http)
             send_lock = asyncio.Lock()
 
             async def send(frame):
